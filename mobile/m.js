@@ -760,8 +760,12 @@
     try {
       await loadXlsx();
       if (/\.pdf$/i.test(file.name)) throw new Error("PDF statements are read in the PC extension. Here use the Excel or CSV statement from the bank.");
-      const wb = XLSX.read(await file.arrayBuffer(), { type: "array" }); let parsed = null, last = null;
-      for (const n of wb.SheetNames) { try { const p = C.parseStatement(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: "" })); if (p.rows.length) { parsed = p; break; } } catch (e) { last = e; } }
+      const buf = await file.arrayBuffer(); let parsed = null, last = null;
+      if (C.isTextStatement(file.name)) parsed = C.statementFromText(C.decodeText(buf));
+      else {
+        const wb = XLSX.read(buf, { type: "array", raw: true });
+        for (const n of wb.SheetNames) { try { const p = C.parseStatement(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: "" })); if (p.rows.length) { parsed = p; break; } } catch (e) { last = e; } }
+      }
       if (!parsed) throw last || new Error("No transactions found in this file.");
       B.bank = $("#bkbank") ? $("#bkbank").value : B.bank || (S.banks[0] || {}).name || "";
       const rules = C.rulesFromCsv(S.prof.rules || "");
@@ -775,7 +779,7 @@
     const banks = (S.banks.length ? S.banks : S.ledgers).map((l) => l.name), cnt = (st) => B.rows.filter((r) => r.status === st).length;
     const head = `<div class="dim">Upload the bank's Excel or CSV statement. Lines already in Tally are marked; the missing ones can be queued.</div>
       <label>Bank ledger<select id="bkbank">${banks.map((n) => `<option ${n === (B.bank || (ls.get("adm_bank", "")) ) ? "selected" : ""}>${h(n)}</option>`).join("")}</select></label>
-      <label>Statement file<input type="file" id="bankfile" accept=".xlsx,.xls,.csv"></label>
+      <label>Statement file<input type="file" id="bankfile" accept=".xlsx,.xls,.csv,.txt,.tsv"></label>
       <label class="chk"><input type="checkbox" id="bdry" ${S.dry ? "checked" : ""}> Dry run (nothing is sent)</label>${B.busy ? '<div class="dim">Reading and matching with Tally…</div>' : ""}${B.err ? `<div class="warn bad">${h(B.err)}</div>` : ""}`;
     if (!B.rows.length) return head;
     const f = B.filter, shown = B.rows.filter((r) => f === "all" || (f === "new" && r.status === "new") || (f === "in" && (r.status === "dup-tally" || r.status === "dup-local")) || (f === "maybe" && r.status === "maybe"));
@@ -978,7 +982,7 @@
     const catChips = [["all", "All"], ["payment", "Payment photos"], ["bank", "Bank statements"], ["invoice", "Invoices"], ["other", "Other"]].map(([k, n]) => `<button data-ic="${k}" class="${PH.cat === k ? "on" : ""}">${n}${k === "all" ? "" : " " + all.filter((f) => f.cat === k).length}</button>`).join("");
     const stChips = [["new", "New"], ["review", "Needs a look"], ["posted", "Done"], ["skipped", "Skipped"], ["all", "Any"]].map(([k, n]) => `<button data-is="${k}" class="${PH.st === k ? "on" : ""}">${n}${k === "all" ? "" : " " + cnt(k)}</button>`).join("");
     const btn = (a, t) => `<button class="btn" style="min-height:34px;padding:4px 10px" ${a}>${t}</button>`;
-    const row = (f) => { const [lab, cls] = PST[f.status] || PST.new, bm = f.cat === "bank" && /^(xlsx|xls|csv)$/.test(f.ext);
+    const row = (f) => { const [lab, cls] = PST[f.status] || PST.new, bm = f.cat === "bank" && /^(xlsx|xls|csv|txt|tsv)$/.test(f.ext);
       return `<div class="rw" style="align-items:center"><div style="display:flex;gap:12px;align-items:center;min-width:0">${isImg(f) ? `<img data-pimg="${h(f.f)}" alt="" style="width:56px;height:72px;object-fit:cover;border-radius:10px;background:var(--soft)">` : `<div class="badge ${f.ext === "pdf" ? "maybe" : "in"}" style="width:56px;height:72px;display:flex;align-items:center;justify-content:center;border-radius:10px;font-size:13px">${h(f.ext.toUpperCase())}</div>`}<div style="min-width:0"><div style="word-break:break-word">${h(f.name)}</div><small>${h(CATN[f.cat])} · ${h(f.time)} · ${Math.round(f.size / 1024)} KB</small><span class="${cls}">${lab}</span></div></div>
       <div class="r" style="display:flex;flex-direction:column;gap:6px">${bm ? btn(`data-ibank="${h(f.f)}"`, "Bank Match") : btn(`data-iopen="${h(f.f)}"`, "Open")}${btn(`data-im="${h(f.f)}|posted"`, "Done")}${btn(`data-im="${h(f.f)}|review"`, "Look")}${btn(`data-im="${h(f.f)}|skipped"`, "Skip")}</div></div>`; };
     return `<div class="dim">Folder on your PC: ${h(d.dir || "")}<br>Put files in it (WhatsApp photos land in WhatsApp, or use Add below).</div>

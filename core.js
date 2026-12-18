@@ -49,41 +49,88 @@
 
   const cell = (v) => (v === null || v === undefined ? "" : String(v).trim());
 
-  /* ---------- statement parsing (rows = array of arrays from the sheet) ---------- */
+  /* ---------- statement parsing (rows = array of arrays from the sheet) ----------
+   * Understands the usual Indian bank layouts: separate Debit and Credit columns (Withdrawal/Deposit, DR/CR, Dr Amount...),
+   * one Amount column with a CR/DR flag column, one signed or "1,000.00 Dr" column, and a banner above the header. */
+  const hnorm = (c) => cell(c).toLowerCase().replace(/[\s_]+/g, " ").trim();
+  const IND_RE = /^(dr|cr|d|c)\s*[\/&]\s*(dr|cr|d|c)\b|\bdr\s*\/\s*cr\b|\bcr\s*\/\s*dr\b|^(dr|cr)\.? ?(flag|ind|indicator)$|^(txn |transaction )?(type|indicator)$/;
+  function mapColumns(head) {
+    const used = new Set();
+    const findBy = (res, notRe) => { for (const re of res) { const i = head.findIndex((c, k) => c && !used.has(k) && re.test(c) && !(notRe && notRe.test(c))); if (i >= 0) return i; } return -1; };
+    const ci = { date: -1, narr: -1, ref: -1, dr: -1, cr: -1, amt: -1, ind: -1, bal: -1, combined: false };
+    ci.date = findBy([/^(txn|tran|trans|transaction|post|posting|booking)[ .]*(date|dt)\b/, /^date( ?(&|and)? ?time)?$/, /^(date|dt)\b/, /\bdate\b/, /value (date|dt)/]);
+    if (ci.date >= 0) used.add(ci.date);
+    ci.narr = findBy([/narration/, /particulars/, /description/, /remarks/, /narrative/, /transaction details|details/], /chq|cheque|instr/);
+    if (ci.narr >= 0) used.add(ci.narr);
+    // one column holding both directions, e.g. "Withdrawal (Dr)/ Deposit (Cr)"
+    const comb = head.findIndex((c, k) => c && !used.has(k) && /(withdraw|debit|dr\b).*(deposit|credit|cr\b)|(deposit|credit|cr\b).*(withdraw|debit|dr\b)/.test(c) && !IND_RE.test(c));
+    if (comb >= 0) { ci.amt = comb; ci.combined = true; used.add(comb); }
+    else {
+      ci.dr = findBy([/debit|withdraw/, /^dr\b|\bdr\.? ?(amt|amount)|^dr$|^dr\./], IND_RE);
+      if (ci.dr >= 0) used.add(ci.dr);
+      ci.cr = findBy([/credit|deposit/, /^cr\b|\bcr\.? ?(amt|amount)|^cr$|^cr\./], IND_RE);
+      if (ci.cr >= 0) used.add(ci.cr);
+      if (ci.dr < 0 || ci.cr < 0) { ci.dr = ci.cr = -1; ci.amt = findBy([/^(transaction |txn )?amount|^amt\b|amount \(|\bamount\b/], /balance|bal\b/); if (ci.amt >= 0) used.add(ci.amt); }
+    }
+    ci.bal = findBy([/balance/, /^bal\b/]); if (ci.bal >= 0) used.add(ci.bal);
+    ci.ind = head.findIndex((c, k) => c && !used.has(k) && IND_RE.test(c)); if (ci.ind >= 0) used.add(ci.ind);
+    ci.ref = findBy([/chq|cheque|ref|utr/], /narration|description|particulars/);
+    return ci;
+  }
+  const validMap = (ci) => ci.date >= 0 && ci.narr >= 0 && ((ci.dr >= 0 && ci.cr >= 0) || ci.amt >= 0);
+  /* amount text -> { amt, dir } ; dir is "dr", "cr" or "" when the cell itself does not say */
+  function readAmount(v) {
+    if (v === null || v === undefined || v === "") return { amt: 0, dir: "" };
+    if (typeof v === "number") return { amt: Math.abs(v), dir: v < 0 ? "dr" : "" };
+    const s = String(v).replace(/[₹\s]/g, "").replace(/rs\.?|inr/gi, "");
+    const m = s.match(/^(\(?)([+-]?)([\d,]*\.?\d+)\)?\(?(dr|cr|d|c)?\)?\.?$/i);
+    if (!m) return { amt: num(v), dir: "" };
+    const amt = parseFloat(m[3].replace(/,/g, "")) || 0;
+    let dir = "";
+    if (m[4]) dir = /^d/i.test(m[4]) ? "dr" : "cr"; else if (m[1] === "(" || m[2] === "-") dir = "dr"; else if (m[2] === "+") dir = "cr";
+    return { amt, dir };
+  }
   function parseStatement(rows2d) {
     const rows = rows2d || [];
-    let h = -1;
+    let h = -1, ci = null, sawHeaderish = false;
     for (let i = 0; i < rows.length; i++) {
-      const r = (rows[i] || []).map((c) => cell(c).toLowerCase());
-      if (r.some((c) => c.includes("date")) && r.some((c) => c.includes("debit") || c.includes("withdraw"))) { h = i; break; }
+      const head = (rows[i] || []).map(hnorm);
+      if (!head.some((c) => /date|\bdt\b/.test(c))) continue;
+      sawHeaderish = true;
+      const m = mapColumns(head);
+      if (validMap(m)) { h = i; ci = m; break; }
     }
-    if (h < 0) throw new Error("Could not find the header row (needs a Date column and a Debit/Withdrawal column).");
-    const head = rows[h].map((c) => cell(c).toLowerCase());
-    const find = (...keys) => head.findIndex((c) => keys.some((k) => c.includes(k)));
-    const ci = {
-      date: find("trans date", "txn date", "transaction date", "value date", "date"),
-      narr: find("narration", "description", "particulars", "remarks"),
-      ref: find("chq", "ref", "cheque"),
-      dr: find("debit", "withdraw"),
-      cr: find("credit", "deposit"),
-      bal: find("balance"),
-    };
-    if (ci.date < 0 || ci.narr < 0 || ci.dr < 0 || ci.cr < 0) throw new Error("Statement is missing a Date, Narration, Debit or Credit column.");
-    const out = [];
-    const seenKeys = {};
+    if (h < 0) throw new Error(sawHeaderish ? "Statement is missing a Date, Narration, Debit or Credit column (or a single Amount column)." : "Could not find the header row (needs a Date column and Debit/Credit or Amount columns).");
+    const out = [], seenKeys = {};
+    let prevBal = null, guessed = 0;
     for (let i = h + 1; i < rows.length; i++) {
       const r = rows[i] || [];
       const date = parseDate(r[ci.date]);
-      if (!date) continue;
-      const dr = num(r[ci.dr]);
-      const cr = num(r[ci.cr]);
+      const text = cell(r[ci.narr]).replace(/\s+/g, " ");
+      const balRaw = ci.bal >= 0 ? readAmount(r[ci.bal]) : null; // an overdraft balance can be negative, or printed with Dr
+      const balCell = balRaw && (balRaw.amt || cell(r[ci.bal]) !== "") ? (balRaw.dir === "dr" ? -balRaw.amt : balRaw.amt) : null;
+      if (!date) { // wrapped narration line, or an opening-balance line
+        if (/opening|b\/f|brought forward/i.test(text) && balCell !== null) prevBal = balCell;
+        else if (out.length && text && !r.some((c, k) => k !== ci.narr && cell(c) !== "") && !/^(total|closing|grand total|statement|page|end of|this is a computer)/i.test(text)) out[out.length - 1].narr += " " + text;
+        continue;
+      }
+      let dr = 0, cr = 0, note = "";
+      if (ci.amt >= 0) {
+        const a = readAmount(r[ci.amt]); if (!a.amt) { if (balCell !== null) prevBal = balCell; continue; }
+        let dir = a.dir;
+        if (!dir && ci.ind >= 0) { const f = hnorm(r[ci.ind]); if (/^(cr|c|credit|deposit)\b/.test(f)) dir = "cr"; else if (/^(dr|d|debit|withdraw)/.test(f)) dir = "dr"; }
+        if (!dir && balCell !== null && prevBal !== null) { const d = Math.round((balCell - prevBal) * 100) / 100; if (Math.abs(d - a.amt) < 0.015) dir = "cr"; else if (Math.abs(d + a.amt) < 0.015) dir = "dr"; }
+        if (!dir) { dir = "dr"; note = "Debit or credit was not clear in the file. Check this line."; guessed++; }
+        if (dir === "dr") dr = a.amt; else cr = a.amt;
+      } else { dr = readAmount(r[ci.dr]).amt; cr = readAmount(r[ci.cr]).amt; }
+      if (balCell !== null) prevBal = balCell;
       if (!dr && !cr) continue;
-      const narr = cell(r[ci.narr]).replace(/\s+/g, " ");
       let ref = ci.ref >= 0 ? cell(r[ci.ref]) : "";
       if (ref === "-" || ref === "0") ref = "";
-      const k = ensureRef({ date, narr, ref, dr, cr }, seenKeys);
-      ref = k.ref; const synthetic = k.synthetic;
-      out.push({ date, narr, ref, synthetic, dr, cr, bal: ci.bal >= 0 ? num(r[ci.bal]) : null, line: i + 1 });
+      const k = ensureRef({ date, narr: text, ref, dr, cr }, seenKeys);
+      const row = { date, narr: text, ref: k.ref, synthetic: k.synthetic, dr, cr, bal: balCell === null ? null : Math.abs(balCell), line: i + 1 };
+      if (note) row.note = note;
+      out.push(row);
     }
     return { rows: out, headerRow: h + 1 };
   }
@@ -122,8 +169,8 @@
     return (rules || []).find((r) => r.keyword && n.includes(String(r.keyword).toLowerCase())) || null;
   }
 
-  function parseCsv(text) {
-    const rows = [];
+  function parseCsv(text, delim) {
+    const D = delim || ",", rows = [];
     let row = [], cur = "", q = false;
     const t = String(text).replace(/^\uFEFF/, "");
     for (let i = 0; i < t.length; i++) {
@@ -133,7 +180,7 @@
         else if (c === '"') q = false;
         else cur += c;
       } else if (c === '"') q = true;
-      else if (c === ",") { row.push(cur); cur = ""; }
+      else if (c === D) { row.push(cur); cur = ""; }
       else if (c === "\n" || c === "\r") {
         if (c === "\r" && t[i + 1] === "\n") i++;
         row.push(cur); cur = "";
@@ -147,6 +194,23 @@
   }
   const csvCell = (v) => { const s = String(v ?? ""); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const toCsv = (rows) => rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+
+  /* a statement saved as text (CSV, TSV, TXT, pipe or semicolon separated): read it as text so dates such as 01/12/2026 are never
+   * re-interpreted as US month/day, and pick whichever separator gives the best result */
+  function statementFromText(text) {
+    const t = String(text || "").replace(/^\uFEFF/, "");
+    let best = null, lastErr = null;
+    for (const d of [",", "\t", "|", ";"]) {
+      try { const p = parseStatement(parseCsv(t, d)); if (p.rows.length && (!best || p.rows.length > best.rows.length)) best = p; } catch (e) { lastErr = e; }
+    }
+    if (!best) throw lastErr || new Error("No transactions found in this file.");
+    return best;
+  }
+  function decodeText(buf) { // UTF-8 first; older bank exports are Windows-1252 / Latin-1
+    const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(u8); } catch (e) { return new TextDecoder("windows-1252").decode(u8); }
+  }
+  const isTextStatement = (name) => /\.(csv|txt|tsv|prn|dsv|dat)$/i.test(String(name || ""));
 
   function rulesFromCsv(text) {
     const rows = parseCsv(text);
@@ -341,7 +405,7 @@
 
   return {
     SUSPENSE, DEFAULT_TDS_LEDGER,
-    parseDate, num, parseStatement, extractRef, ensureRef, guessPayee, matchRule, parseCsv, toCsv, rulesFromCsv, rulesToCsv,
+    parseDate, num, parseStatement, statementFromText, decodeText, isTextStatement, extractRef, ensureRef, guessPayee, matchRule, parseCsv, toCsv, rulesFromCsv, rulesToCsv,
     proposeRow, tdsFor, linesFor, esc, voucherXml, ledgerXml, companiesReq, ledgersReq, balancesReq, stockReq, parseStock, groupsReq, vouchersReq, parseBalances,
     decode, parseNamed, parseVouchers, parseImportResponse, dedupe,
   };

@@ -370,8 +370,9 @@ const SKIP_LINE = /(tax\s*invoice|^invoice$|^original|duplicate|triplicate|for r
     const rows = [];
     let header = null, opening = null, prev = null;
     for (const ln of lines) {
-      const items = ln.items.filter((i) => String(i.str).trim() !== "");
+      let items = ln.items.filter((i) => String(i.str).trim() !== "");
       if (!items.length) continue;
+      if (items.length > 2 && /^\d{1,5}$/.test(items[0].str.trim()) && Core.parseDate(items[1].str.trim()) && /\d[-/.]\d|[A-Za-z]{3}/.test(items[1].str)) items = items.slice(1); // leading serial number column (Sl.No. / SRL NO / S No.)
       const text = items.map((i) => i.str.trim()).join(" ");
       if (/\bdate\b/i.test(text) && /(debit|withdraw|\bdr\b)/i.test(text) && /(credit|deposit|\bcr\b)/i.test(text)) { // header row (also repeats on each page)
         header = {};

@@ -19,7 +19,7 @@ os.makedirs(DATA, exist_ok=True)
 QFILE, TFILE, IFILE = os.path.join(DATA, "queue.json"), os.path.join(DATA, "todos.json"), os.path.join(DATA, "inbox.json")
 INBOX = os.path.realpath(os.environ.get("AD_INBOX") or os.path.join(os.path.expanduser("~"), "Downloads", "AccountingDesk-Inbox"))
 IMG_EXT = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
-FILE_EXT = dict(IMG_EXT, **{".pdf": "application/pdf", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xls": "application/vnd.ms-excel", ".csv": "text/csv"})
+FILE_EXT = dict(IMG_EXT, **{".pdf": "application/pdf", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xls": "application/vnd.ms-excel", ".csv": "text/csv", ".txt": "text/plain", ".tsv": "text/tab-separated-values"})
 CATS = {"payment": "WhatsApp", "bank": "Bank statements", "invoice": "Invoices", "other": "Other"}
 try:
     for _d in ("WhatsApp", "Bank statements", "Invoices"): os.makedirs(os.path.join(INBOX, _d), exist_ok=True)   # so the folders are there to drop files into
@@ -286,7 +286,7 @@ class H(http.server.BaseHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query); cat = (q.get("cat") or ["other"])[0]; name = os.path.basename(unquote((q.get("name") or [""])[0])).strip()
             name = re.sub(r"[^\w .()\-]", "_", name)[:120]; ext = os.path.splitext(name)[1].lower()
             n = int(self.headers.get("Content-Length") or 0)
-            if cat not in CATS or not name or ext not in FILE_EXT: return self._send(400, b"Choose a PDF, Excel, CSV or picture file.")
+            if cat not in CATS or not name or ext not in FILE_EXT: return self._send(400, b"Choose a PDF, Excel, CSV, text or picture file.")
             if n <= 0 or n > MAX_UPLOAD: return self._send(413, b"File is too big (25 MB limit).")
             data = self.rfile.read(n); folder = os.path.join(INBOX, CATS[cat], time.strftime("%Y-%m-%d") if cat == "payment" else "")
             os.makedirs(folder, exist_ok=True); stem, i, dest = os.path.splitext(name)[0], 0, os.path.join(folder, name)
