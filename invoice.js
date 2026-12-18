@@ -365,9 +365,69 @@ const SKIP_LINE = /(tax\s*invoice|^invoice$|^original|duplicate|triplicate|for r
     return /dr\.?$/i.test(t) ? -Math.abs(v) : v;
   };
 
+
+  /* Bank PDFs whose rows are several lines tall (ICICI "Transactions List": serial, transaction ID, dates, a narration that
+     wraps over 2-3 lines, Cr/Dr, amount, balance). The transaction ID anchors a row; every other text piece belongs to the
+     nearest anchor on its page, and the column it sits in says what it is. Returns null when the page is not that layout. */
+  function statementFromRecords(lines) {
+    const all = lines.filter((l) => l.items && l.items.length);
+    const head = all.slice(0, 14).map((l) => l.items.map((i) => i.str).join(" ")).join(" ");
+    if (!(/cr\s*\/\s*dr/i.test(head) && /value\s*date/i.test(head) && /balance/i.test(head) && /transactio/i.test(head))) return null;
+    const find = (re) => { for (const l of all.slice(0, 14)) for (const i of l.items) if (re.test(i.str)) return i; return null; };
+    const hVal = find(/^value\s*date/i), hChq = find(/^cheque/i), hAmt = find(/^amount\(/i), hBal = find(/^balance\(/i);
+    const idLimit = hVal ? hVal.x - 5 : 100;
+    const chqLo = hChq ? hChq.x - 15 : 320, chqHi = hChq ? hChq.x + 78 : 415;
+    const cut = hAmt && hBal ? ((hAmt.x + hAmt.w / 2) + (hBal.x + hBal.w / 2)) / 2 : null; // centre x: left of it = amount, right = balance
+    const ID = /^[A-Z]{1,3}\d{5,}$/, DATE = /^\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}/;
+    const pages = [...new Set(all.map((l) => l.page || 1))];
+    const rows = []; let prev = null;
+    for (const pg of pages) {
+      const pl = all.filter((l) => (l.page || 1) === pg);
+      const items = []; pl.forEach((l) => l.items.forEach((i) => items.push({ x: i.x, w: i.w, y: l.y, s: String(i.str).trim() })));
+      const anchors = items.filter((i) => i.x < idLimit && ID.test(i.s)).sort((a, b) => b.y - a.y);
+      if (!anchors.length) continue;
+      const recs = anchors.map((a) => ({ a, its: [] }));
+      for (const it of items) {
+        if (!it.s || it.y > anchors[0].y + 60) continue;   // headers above the first row
+        let best = 0, bd = Infinity;
+        recs.forEach((r, k) => { const d = Math.abs(r.a.y - it.y); if (d < bd) { bd = d; best = k; } });
+        if (bd < 40) recs[best].its.push(it);
+      }
+      for (const r of recs) {
+        const its = r.its.slice().sort((p, q) => q.y - p.y || p.x - q.x);
+        const dates = its.filter((i) => DATE.test(i.s)).sort((p, q) => p.x - q.x);
+        const cd = its.find((i) => /^(cr|dr)$/i.test(i.s));
+        const mon = its.filter((i) => isMoney(i.s) && i.x > chqHi);
+        let amtI = null, balI = null;
+        if (cut !== null) { amtI = mon.find((i) => i.x + i.w / 2 < cut) || null; balI = mon.find((i) => i.x + i.w / 2 >= cut) || null; }
+        else if (mon.length >= 2) { balI = mon[mon.length - 1]; amtI = mon[mon.length - 2]; } else amtI = mon[0] || null;
+        if (!dates.length || !cd || !amtI) continue;
+        const date = Core.parseDate(dates[0].s.split(/\s+/)[0]); if (!date) continue;
+        const used = new Set([r.a, dates[0], dates[1], cd, amtI, balI]);
+        const ref = its.filter((i) => !used.has(i) && i.x >= chqLo && i.x < chqHi && /\d/.test(i.s) && !DATE.test(i.s)).map((i) => i.s);
+        const nar = its.filter((i) => !used.has(i) && !(i.x < idLimit && /^\d{1,5}$/.test(i.s)) && !(i.x >= chqLo && i.x < chqHi && (/^-+$/.test(i.s) || ref.includes(i.s))) && !DATE.test(i.s) && !(i.x > chqHi + 200 && isMoney(i.s)));
+        let narr = "", last = ""; // lines are cut at a fixed width: a full-width line ending in a long unbroken token continues mid-word, otherwise at a space
+        const byY = [...new Set(nar.map((i) => i.y))].sort((p, q) => q - p);
+        for (const y of byY) {
+          const t = nar.filter((i) => i.y === y).sort((p, q) => p.x - q.x).map((i) => i.s).join(" ");
+          const tok = last.split(" ").pop();
+          narr += (narr ? (last.length >= 38 && tok.length >= 14 ? "" : " ") : "") + t; last = t;
+        }
+        narr = narr.replace(/\s+/g, " ").trim();
+        const amt = Math.abs(money(amtI.s)), bal = balI ? money(balI.s) : null, dir = /^cr$/i.test(cd.s) ? "cr" : "dr";
+        const balOk = bal === null || prev === null ? null : Math.abs(round2(prev + (dir === "cr" ? amt : -amt)) - bal) < 0.015;
+        rows.push({ date, narr: narr || "Bank entry", ref: ref[0] && !/^-$/.test(ref[0]) ? ref[0] : "", dr: dir === "dr" ? amt : 0, cr: dir === "cr" ? amt : 0, bal, balOk, ambiguous: false });
+        if (bal !== null) prev = bal;
+      }
+    }
+    return rows.length ? rows : null;
+  }
+
   /* lines: [{ items: [{x, w, str}] }, ...] in reading order across pages */
   function statementFromLines(lines) {
-    const rows = [];
+    const tall = statementFromRecords(lines);
+    const rows = tall || [];
+    if (tall) lines = [];
     let header = null, opening = null, prev = null;
     for (const ln of lines) {
       let items = ln.items.filter((i) => String(i.str).trim() !== "");
