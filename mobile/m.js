@@ -11,13 +11,16 @@
 
   /* ---------- transport (through the PC relay) ---------- */
   class Offline extends Error {}
-  async function api(xml) {
-    let res;
-    try { res = await fetch("/api/tally", { method: "POST", headers: { "Content-Type": "text/xml; charset=utf-8", "X-PIN": S.pin }, body: xml }); }
-    catch { setPill(false); throw new Offline("Cannot reach the PC. Is the mobile server running and are you on the same Wi-Fi?"); }
+  class Timeout extends Offline {}
+  async function api(xml, ms) {
+    let res; const ac = ms ? new AbortController() : null, tm = ac ? setTimeout(() => ac.abort(), ms) : 0;
+    try { res = await fetch("/api/tally", { method: "POST", headers: { "Content-Type": "text/xml; charset=utf-8", "X-PIN": S.pin }, body: xml, signal: ac ? ac.signal : undefined }); }
+    catch { if (ac && ac.signal.aborted) throw new Timeout("Tally took too long to answer."); setPill(false); throw new Offline("Cannot reach the PC. Is the mobile server running and are you on the same Wi-Fi?"); }
+    finally { if (tm) clearTimeout(tm); }
     if (res.status === 401) { showGate(S.cloud ? "Please sign in again." : "Wrong PIN."); throw new Error(S.cloud ? "Please sign in again." : "Wrong PIN"); }
     if (res.status === 429) throw new Error("Too many wrong PINs. Wait a minute.");
     if (res.status === 403 && S.cloud) throw new Error(await res.text());
+    if (res.status === 504 && ms) throw new Timeout("Tally took too long to answer.");
     if (!res.ok) { const t = await res.text(); setPill(false); throw new Offline(t || "Tally relay error " + res.status); }
     setPill(true);
     const buf = new Uint8Array(await res.arrayBuffer());
@@ -333,7 +336,10 @@
         Object.assign(D, { ledgers, vouchers: compose(), stock: null, fy, company: S.company, at: Date.now(), offline: false, partial: need.length > 0, prog: `0 of ${need.length}`, failedMonths: 0 }); ok();
         let failed = 0, done = 0;
         const put = (vs, m) => { const by = {}; vs.forEach((v) => (by[v.date.slice(0, 7)] = by[v.date.slice(0, 7)] || []).push(v)); months.forEach((mm) => { if (mm.from >= m.from && mm.to <= m.to) store[K(mm)] = { at: Date.now(), v: by[K(mm)] || [] }; }); };
-        const step = async (m, label) => { D.prog = `${done + 1} of ${need.length}`; progress(`Loading vouchers ${D.prog} (${label})…`); const t0 = performance.now(); const vs = C.parseVouchers(await api(C.vouchersReq(S.company, m.from, m.to))); D.lastMs = performance.now() - t0; put(vs, m); };
+        const step = async (m, label) => { D.prog = `${done + 1} of ${need.length}`; progress(`Loading vouchers ${D.prog} (${label})…`); const t0 = performance.now(); const get = async (a) => C.parseVouchers(await api(C.vouchersReq(S.company, a.from, a.to), 100000)); let vs;
+          // A request Tally cannot finish in time is cut into smaller date ranges instead of waiting for it for minutes.
+          const split = async (a, depth) => { try { return await get(a); } catch (e) { if (!(e instanceof Timeout) || depth >= 3 || a.from >= a.to) throw e; const d = (x) => Date.parse(x + "T00:00:00Z"), mid = new Date((d(a.from) + d(a.to)) / 2).toISOString().slice(0, 10), nx = new Date(d(mid) + 86400000).toISOString().slice(0, 10); return [...(await split({ from: a.from, to: mid }, depth + 1)), ...(await split({ from: nx, to: a.to }, depth + 1))]; } };
+          vs = await split(m, 0); D.lastMs = performance.now() - t0; put(vs, m); };
         let list = need.slice();
         while (list.length) {
           const { m, i } = list.shift();
