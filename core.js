@@ -29,8 +29,8 @@
     if ((m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/))) return iso(+m[1], +m[2], +m[3]);
     if ((m = s.match(/^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{4})/))) return iso(+m[3], +m[2], +m[1]); // dd-mm-yyyy (Indian)
     if ((m = s.match(/^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{2})(?!\d)/))) return iso(2000 + +m[3], +m[2], +m[1]);
-    if ((m = s.match(/^(\d{1,2})[-/. ]([A-Za-z]{3,4})[a-z]*[-/. ,]*(\d{2,4})/))) {
-      const mon = MONTHS[m[2].toLowerCase()];
+    if ((m = s.match(/^(\d{1,2})[-/. ]([A-Za-z]{3,4})[a-z]*[-/. ,'’]*(\d{2,4})/))) {
+      const mon = MONTHS[m[2].toLowerCase().slice(0, 3)];
       if (!mon) return null;
       const y = +m[3] < 100 ? 2000 + +m[3] : +m[3];
       return iso(y, mon, +m[1]);
@@ -58,7 +58,7 @@
     const used = new Set();
     const findBy = (res, notRe) => { for (const re of res) { const i = head.findIndex((c, k) => c && !used.has(k) && re.test(c) && !(notRe && notRe.test(c))); if (i >= 0) return i; } return -1; };
     const ci = { date: -1, narr: -1, ref: -1, dr: -1, cr: -1, amt: -1, ind: -1, bal: -1, combined: false };
-    ci.date = findBy([/^(txn|tran|trans|transaction|post|posting|booking)[ .]*(date|dt)\b/, /^date( ?(&|and)? ?time)?$/, /^(date|dt)\b/, /\bdate\b/, /value (date|dt)/]);
+    ci.date = findBy([/^(txn|tran|trans|transaction|post|posting|booking)[ .]*(date|dt)\b/, /^(date|time ?stamp)( ?(&|and)? ?time)?$/, /^(date|dt)\b/, /\bdate\b/, /value (date|dt)/]);
     if (ci.date >= 0) used.add(ci.date);
     ci.narr = findBy([/narration/, /particulars/, /description/, /remarks/, /narrative/, /transaction details|details/], /chq|cheque|instr/);
     if (ci.narr >= 0) used.add(ci.narr);
@@ -95,7 +95,7 @@
     let h = -1, ci = null, sawHeaderish = false;
     for (let i = 0; i < rows.length; i++) {
       const head = (rows[i] || []).map(hnorm);
-      if (!head.some((c) => /date|\bdt\b/.test(c))) continue;
+      if (!head.some((c) => /date|\bdt\b|time ?stamp/.test(c))) continue;
       sawHeaderish = true;
       const m = mapColumns(head);
       if (validMap(m)) { h = i; ci = m; break; }
@@ -199,11 +199,11 @@
    * re-interpreted as US month/day, and pick whichever separator gives the best result */
   function statementFromText(text) {
     const t = String(text || "").replace(/^\uFEFF/, "");
-    let best = null, lastErr = null;
+    let best = null, lastErr = null, emptyErr = null;
     for (const d of [",", "\t", "|", ";"]) {
-      try { const p = parseStatement(parseCsv(t, d)); if (p.rows.length && (!best || p.rows.length > best.rows.length)) best = p; } catch (e) { lastErr = e; }
+      try { const p = parseStatement(parseCsv(t, d)); if (!p.rows.length) emptyErr = new Error("Found the columns but no transaction lines. Check the date format in the file."); else if (!best || p.rows.length > best.rows.length) best = p; } catch (e) { lastErr = e; }
     }
-    if (!best) throw lastErr || new Error("No transactions found in this file.");
+    if (!best) throw emptyErr || lastErr || new Error("No transactions found in this file.");
     return best;
   }
   function decodeText(buf) { // UTF-8 first; older bank exports are Windows-1252 / Latin-1

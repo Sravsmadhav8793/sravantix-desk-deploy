@@ -382,7 +382,7 @@ const SKIP_LINE = /(tax\s*invoice|^invoice$|^original|duplicate|triplicate|for r
       if (/opening\s*balance|balance\s*b\/?f|brought\s*forward/i.test(text) && items.some((i) => isMoney(i.str))) { opening = money(items.filter((i) => isMoney(i.str)).pop().str); prev = opening; continue; }
       if (/^(page\s*\d+|statement of|closing\s*balance|total\b|grand total|this is a computer|end of statement|\*+)/i.test(text)) continue;
 
-      const date = Core.parseDate(items[0].str.trim()) || (items.length > 1 ? Core.parseDate(items[0].str.trim() + " " + items[1].str.trim()) : null);
+      const date = Core.parseDate(items[0].str.trim()) || (items.length > 1 && /^\d{1,2}$/.test(items[0].str.trim()) && /^[A-Za-z]{3}/.test(items[1].str.trim()) ? Core.parseDate(items[0].str.trim() + " " + items[1].str.trim()) : null); // day and month split into two text items; never glue two dates together
       if (!date) { // continuation of the previous narration
         if (rows.length && !items.some((i) => isMoney(i.str)) && !/^(sl|s\.?no|particulars|narration)\b/i.test(text)) rows[rows.length - 1].narr = (rows[rows.length - 1].narr + " " + text).replace(/\s+/g, " ").trim();
         continue;
