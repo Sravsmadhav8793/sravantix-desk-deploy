@@ -180,6 +180,21 @@ class H(http.server.BaseHTTPRequestHandler):
             except Exception: return self._send(400, b"bad")
             if w: w["res"] = j; w["ev"].set()
             return self._json({"ok": True})
+        if path == "/agent/enroll":   # PC connector asks for its key by signing in as the OWNER (the key itself is never typed or pasted)
+            b = self._jin() or {}; name = str(b.get("user", "")).strip(); pw = str(b.get("password", ""))
+            key = (name.lower(), ip)
+            with FL:
+                n, t0 = FAILS.get(key, (0, 0)); n2, t2 = FAILS.get(("*", ip), (0, 0))
+                if time.time() - t0 > 300: n = 0
+                if time.time() - t2 > 300: n2 = 0
+                if n >= 5 or n2 >= 25: return self._send(429, b"Too many tries. Wait 5 minutes.")
+            r = q("SELECT id,name,role,salt,hash,active FROM users WHERE name=?", (name,), one=True)
+            ok = bool(r and r[5] and r[2] == "owner" and hmac.compare_digest(hash_pw(pw, r[3]), r[4])) if r else (hash_pw(pw, "00" * 16) and False)
+            if not ok:
+                with FL: FAILS[key] = (n + 1, time.time()); FAILS[("*", ip)] = (n2 + 1, time.time())
+                audit(name or "?", "", ip, "connector enroll failed"); return self._send(401, b"Wrong owner user or password.")
+            with FL: FAILS.pop(key, None)
+            audit(r[1], r[2], ip, "connector enrolled"); return self._json({"key": AGENT_KEY})
         if path == "/api/login":
             b = self._jin() or {}; name = str(b.get("user", "")).strip(); pw = str(b.get("password", ""))
             key = (name.lower(), ip)
