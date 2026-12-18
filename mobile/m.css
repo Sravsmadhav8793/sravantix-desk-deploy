@@ -379,3 +379,19 @@ label:has(>select.dd-native){position:relative}
 .hubt.t3 .hi{background:linear-gradient(135deg,#f59e0b,#ef4444);box-shadow:0 10px 20px -10px rgba(245,158,11,.8)}
 .hasav{display:flex;align-items:center;gap:10px;min-width:0}.hasav .lt{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .av{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;background:hsl(var(--h) 62% 48%)}
+
+/* colourful navigation icons */
+#tabs button{--ic:#6366f1}
+#tabs button svg{color:var(--ic);transition:transform .2s}
+#tabs button[data-v=entry]{--ic:#4f46e5}#tabs button[data-v=overview]{--ic:#f59e0b}#tabs button[data-v=reports]{--ic:#0ea5c6}
+#tabs button[data-v=daybook]{--ic:#8b5cf6}#tabs button[data-v=ledgers]{--ic:#2563eb}#tabs button[data-v=contractors]{--ic:#ec4899}
+#tabs button[data-v=reminders]{--ic:#f97316}#tabs button[data-v=bank]{--ic:#10b981}#tabs button[data-v=items]{--ic:#a16207}
+#tabs button[data-v=checks]{--ic:#16a34a}#tabs button[data-v=activity]{--ic:#ef4444}#tabs button[data-v=inbox]{--ic:#06b6d4}
+#tabs button[data-v=rules]{--ic:#d946ef}#tabs button[data-v=setup]{--ic:#64748b}#tabs button[data-v=approvals]{--ic:#22c55e}
+#tabs button[data-v=connect]{--ic:#0891b2}#tabs button[data-v=team]{--ic:#e11d48}#tabs button[data-v=dev]{--ic:#7c3aed}#tabs button[data-v=todo]{--ic:#ea580c}
+:root[data-theme=dark] #tabs button svg{filter:saturate(1.25) brightness(1.25)}
+#tabs button svg{width:30px!important;height:30px!important;padding:6px;border-radius:10px;background:color-mix(in srgb,var(--ic) 15%,transparent);box-sizing:border-box;flex:none}
+#tabs button:hover svg{transform:scale(1.08)}
+#tabs button.on svg{background:var(--ic);color:#fff;filter:none;box-shadow:0 8px 16px -8px var(--ic)}
+@media(max-width:899px){#tabs button svg{width:28px!important;height:28px!important;padding:5px}}
+@media(max-width:700px){#logout{white-space:nowrap;padding:4px 10px}.pill{white-space:nowrap}#theme{margin-right:6px}header{padding-left:12px;padding-right:12px}}
