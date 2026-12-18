@@ -36,10 +36,17 @@ th,td{padding:11px 13px;border-bottom:1px solid var(--line);text-align:left;vert
 .price{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.price .card.hl{border:2px solid var(--acc)}.price ul{padding-left:18px;margin:10px 0 0;color:var(--mute);font-size:15px}
 details{background:#fff;border:1px solid var(--line);border-radius:12px;padding:13px 16px;margin-bottom:10px}summary{cursor:pointer;font-weight:650}details p{margin:8px 0 0;color:var(--mute)}
 footer{padding:30px 0 50px;color:var(--mute);font-size:13px}
+.demo{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.lines button{display:block;width:100%;text-align:left;background:#fff;border:1px solid var(--line);border-radius:11px;padding:11px 13px;margin-bottom:9px;font:inherit;font-size:14px;cursor:pointer;color:var(--tx)}
+.lines button small{display:block;color:var(--mute);margin-top:2px}.lines button.on{border-color:var(--acc);background:var(--soft)}
+.out{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;min-height:250px;font-size:14.5px}.out h4{margin:0 0 8px;font-size:16px}
+.out .row{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #edf1f6}.out .row:last-of-type{border-bottom:0}
+.lab{font-size:12px;color:var(--mute);margin-top:10px}
+@media(max-width:820px){.demo{grid-template-columns:1fr}}
 @media(max-width:820px){.hero{grid-template-columns:1fr;padding-top:32px}.g3,.g2,.price{grid-template-columns:1fr}nav a.hide-s{display:none}.flow .ar{display:none}}
 </style></head><body>
 <header class="top"><div class="w"><a class="logo" href="/welcome"><i>S</i>Sravantix Desk</a>
-<nav><a class="hide-s" href="#how">How it works</a><a class="hide-s" href="#why">Why Desk</a><a class="hide-s" href="#price">Pricing</a><a class="btn" href="/">Sign in</a></nav></div></header>
+<nav><a class="hide-s" href="#how">How it works</a><a class="hide-s" href="#why">Why Desk</a><a class="hide-s" href="#demo">Demo</a><a class="hide-s" href="#price">Pricing</a><a class="btn" href="/">Sign in</a></nav></div></header>
 
 <div class="w hero"><div>
 <h1>Keep TallyPrime. Give your phone and your team superpowers.</h1>
@@ -72,6 +79,9 @@ footer{padding:30px 0 50px;color:var(--mute);font-size:13px}
 <div class="card"><h3>Add your team</h3><p>Invite staff and set their role. Google sign-in is supported.</p></div>
 <div class="card"><h3>Start posting</h3><p>Enter on the phone or upload a statement. Review, approve, and it lands in Tally.</p></div></div></div></section>
 
+<section id="demo"><div class="w"><h2>Try it: bank line to Tally entry</h2><p class="sub">Tap a sample bank line and see what Desk prepares. This is sample data and a simplified demo, not your books.</p>
+<div class="demo"><div class="lines" id="lines"></div><div class="out" id="out"></div></div></div></section>
+
 <section class="alt"><div class="w"><h2>Where it fits</h2><p class="sub">An honest comparison of the kinds of tools you might consider.</p>
 <div style="overflow-x:auto"><table><tr><th></th><th>Sravantix Desk</th><th>Full cloud ERP</th><th>Tally alone</th></tr>
 <tr><td>Keeps TallyPrime as your books</td><td class="y">Yes</td><td class="n">No, you migrate</td><td class="y">Yes</td></tr>
@@ -100,4 +110,20 @@ footer{padding:30px 0 50px;color:var(--mute);font-size:13px}
 // Set a contact address here to turn the "Request early access" button into a mail link.
 var CONTACT_EMAIL="";
 if(CONTACT_EMAIL){var a=document.getElementById("req");a.href="mailto:"+CONTACT_EMAIL+"?subject=Sravantix%20Desk%20early%20access"}
+
+(function(){
+var inr=function(n){return "₹ "+Math.round(n).toLocaleString("en-IN")};
+var rows=function(a){return a.map(function(r){return '<div class="row"><span>'+r[0]+'</span><b>'+r[1]+'</b></div>'}).join("")};
+var tag=function(c,t){return '<span class="tag '+c+'">'+t+'</span>'};
+var gross=Math.round(49000/(1-0.02)),tds=Math.round(gross*0.02);
+var D=[
+{t:"NEFT DR  MASUD RANA CONTRACTOR",a:"− 49,000",h:function(){return '<h4>Payment, contractor</h4>'+rows([["Party","Masud Rana Concrete Contractor"],["Paid from bank",inr(49000)],["Gross bill (grossed up)",inr(gross)],["TDS at 2%",inr(tds)],["Ledger in Tally",tag("ok","Found")],["Already booked?",tag("ok","No, safe to post")]])+'<div class="lab">The bank paid the net amount. Desk works out the gross and the TDS so the contractor ledger clears correctly.</div>'}},
+{t:"UPI  AMAZON PAY",a:"− 1,299",h:function(){return '<h4>Payment, staff welfare</h4>'+rows([["Debit ledger","Staff Welfare Expenses"],["Paid from bank",inr(1299)],["TDS","Not applicable"],["Already booked?",tag("ok","No, safe to post")]])+'<div class="lab">Shopping and e-commerce payments go to the ledger you chose for them, once, as a rule.</div>'}},
+{t:"CASH WITHDRAWAL  PETTY CASH",a:"− 10,000",h:function(){return '<h4>Contra</h4>'+rows([["From","Bank account"],["To","Petty Cash"],["Amount",inr(10000)],["Already booked?",tag("ok","No, safe to post")]])+'<div class="lab">Moving money between your own bank and cash is a contra entry, not an expense.</div>'}},
+{t:"NEFT DR  MASUD RANA CONTRACTOR (again)",a:"− 49,000",h:function(){return '<h4>Payment, contractor</h4>'+rows([["Party","Masud Rana Concrete Contractor"],["Amount",inr(49000)],["Already booked?",tag("b","Yes, Payment #833")]])+'<div class="lab">Desk found this exact payment already in Tally, so it will not be posted a second time. The same check runs again just before sending.</div>'}}
+];
+var L=document.getElementById("lines"),O=document.getElementById("out");
+D.forEach(function(d,i){var b=document.createElement("button");b.innerHTML=d.t+'<small>'+d.a+'</small>';b.onclick=function(){[].forEach.call(L.children,function(x){x.className=""});b.className="on";O.innerHTML=d.h()};L.appendChild(b)});
+L.children[0].click();
+})();
 </script></body></html>
