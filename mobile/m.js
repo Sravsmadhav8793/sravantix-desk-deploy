@@ -581,7 +581,7 @@
   }
   async function downloadConnector(t) {
     const label = t.textContent; t.disabled = true; t.textContent = "Preparing…";
-    try { const r = await fetch("/api/connector", { headers: { "X-PIN": S.pin } }); if (!r.ok) throw new Error(await r.text()); const u = URL.createObjectURL(await r.blob()); const a = document.createElement("a"); a.href = u; a.download = "SravantixConnector.exe"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); } catch (x) { banner(x.message, "bad"); }
+    try { const r = await fetch("/api/connector", { headers: { "X-PIN": S.pin } }); if (!r.ok) throw new Error(await r.text()); const u = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: "application/octet-stream" })); const a = document.createElement("a"); a.href = u; a.download = "SravantixConnector.exe"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); } catch (x) { banner(x.message, "bad"); }
     t.disabled = false; t.textContent = label;
   }
   async function loadTeam() { TM.data = await apiJ("/api/team"); }
