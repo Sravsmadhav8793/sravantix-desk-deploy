@@ -224,7 +224,9 @@
       let warn = "", block = missing.length ? `Not in Tally: ${missing.join(", ")}. Create the ledger in Tally first.` : "";
       if (!block) {
         const date = p.vouchers[0].date;
-        let tv = []; try { tv = C.parseVouchers(await api(C.vouchersReq(S.company, dayShift(date, -7), dayShift(date, 7)))); } catch (err) { warn = "Could not check Tally for duplicates (" + err.message + ")."; }
+        let tv = [], checkFailed = false; try { tv = C.parseVouchers(await api(C.vouchersReq(S.company, dayShift(date, -7), dayShift(date, 7)))); } catch (err) { warn = "Could not check Tally for duplicates (" + err.message + "). Make sure this is not already booked."; checkFailed = true; }
+        const fy = /(\d{4})-(\d{2})\b/.exec(S.company || ""); let outFy = false;   // company names like "Mighty Homes 2025-26"
+        if (fy && +fy[2] === (+fy[1] + 1) % 100) { const y = +fy[1]; outFy = date < y + "-04-01" || date > (y + 1) + "-03-31"; if (outFy) warn = (warn ? warn + " " : "") + "The date " + date + " is outside FY " + fy[1] + "-" + fy[2] + " of this company. Tally may file it in another year's books."; }
         if (p.invoice) { const d = window.Entries.invoiceDup(p.vouchers[0], p.party, p.amt, tv); if (d && d.level === "block") block = "Already booked: " + d.note + "."; else if (d) warn = "Possible duplicate: " + d.note + "."; p.dupMaybe = !!d && d.level === "warn"; }
         else {
         const row = { ref: p.ref, amount: p.amt, isDebit: p.vouchers[0].type === "Payment" || p.vouchers[0].type === "Contra", date };
@@ -233,6 +235,7 @@
         else if (row.status === "maybe") warn = "Possible duplicate: " + row.matchNote + ". Post only if this is a different payment.";
         p.dupMaybe = row.status === "maybe";
         }
+        if (checkFailed || outFy) p.dupMaybe = true;   // button becomes "Post anyway": one more deliberate tap
       }
       S.pending = p; p.block = block;
       $("#rvLines").innerHTML = p.vouchers.map((v) => `<div style="margin-top:10px"><b>${h(v.type)}</b> <small>${h(v.date)}${v.reference ? " · Ref " + h(v.reference) : ""}</small></div>` + v.lines.map((l) => `<div class="ln"><span class="${l.drCr}">${l.drCr === "dr" ? "Dr" : "Cr"} ${h(l.ledger)}</span><b>${inr(l.amount)}</b></div>`).join("") + `<div class="hint">${h(v.narration)}</div>`).join("");
