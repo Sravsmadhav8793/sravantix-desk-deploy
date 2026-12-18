@@ -382,6 +382,26 @@
   const lakh = (n) => { const a = Math.abs(n); return a >= 1e7 ? "₹" + (a / 1e7).toFixed(2) + " Cr" : a >= 1e5 ? "₹" + (a / 1e5).toFixed(2) + " L" : money(a); };
   const tile = (ic, tone, title, value, sub, extra) => `<div class="tile"><div class="tt"><small>${h(title)}</small><span class="ic ${tone}">${icon(ic)}</span></div><b>${value}</b>${sub ? `<small>${sub}</small>` : ""}${extra || ""}</div>`;
 
+  function attention(t) {
+    const items = [], go = (v, txt, sub) => items.push(`<div class="rw tap" data-v-go="${v}"><div>${h(txt)}${sub ? `<small>${h(sub)}</small>` : ""}</div><div class="r">›</div></div>`);
+    if (APN.n) go("approvals", `${APN.n} ${APN.n === 1 ? "entry" : "entries"} waiting for approval`, "Staff entries are held until you approve them");
+    const failed = (Q.list || []).filter((x) => x.status === "failed").length; if (failed) go("activity", `${failed} ${failed === 1 ? "entry" : "entries"} failed to post`, "Open Activity to see why and retry");
+    if ($("#pill") && $("#pill").classList.contains("off")) go("connect", "Tally is not connected", "Check that TallyPrime and the connector are running on the office PC");
+    try { const bad = R.checks(D.ledgers, D.vouchers, D.fy.from, t).reduce((s, x) => s + x.items.length, 0); if (bad) go("checks", `${bad} ${bad === 1 ? "thing" : "things"} to look at in your books`, "Entries that may need a second look"); } catch {}
+    const old = R.ageing(D.ledgers, D.vouchers, "recv", t).buckets[3]; if (old > 0) go("reports", `${lakh(old)} owed to you for over 90 days`, "See who in Reports, Bills by age");
+    if (addonOn("tds")) { const tb = R.tdsBalances(D.ledgers); if (tb.payable > 0) go("contractors", `${lakh(tb.payable)} TDS to deposit`, "Next deposit date: " + dLong(R.tdsDue(t).deposit.due)); }
+    return `<div class="card attn"><div class="ageh"><b>Needs your attention</b></div>${items.length ? items.join("") : '<div class="rw"><div class="cr-c">All clear. Nothing needs attention right now.</div></div>'}</div>`;
+  }
+  const quickBar = () => `<div class="range quick"><button data-v-go="entry" class="on">New entry</button>${addonOn("bank") ? '<button data-v-go="bank">Bank Match</button>' : ""}<button data-v-go="daybook">Day Book</button><button data-v-go="reports">Reports</button></div>`;
+  function monthCompareCard() {
+    const cp = R.compare(R.monthly(D.ledgers, D.vouchers, D.fy), today()), L = [["sales", "Sales", 1], ["receipts", "Receipts", 1], ["payments", "Paid out", 0]];
+    if (!L.some(([k]) => cp[k].cur || cp[k].prev)) return "";
+    return `<div><h3>This month against last month</h3><div class="card">${L.map(([k, n, good]) => { const c = cp[k], p = c.pct, up = p > 0; return `<div class="rw"><div>${n}<small>Last month ${lakh(c.prev)}</small></div><div class="r">${lakh(c.cur)}<small class="${p === null || p === 0 ? "" : (up === !!good) ? "cr-c" : "dr-c"}">${p === null ? (c.cur ? "nothing last month" : "-") : (up ? "▲ " : p < 0 ? "▼ " : "") + Math.abs(p) + "%"}</small></div></div>`; }).join("")}</div></div>`;
+  }
+  function latestCard() {
+    const rows = R.dayBook(D.vouchers, "0000-01-01", today()).rows.slice(0, 8); if (!rows.length) return "";
+    return `<div><h3>Latest entries</h3><div class="card">${rowsHtml(rows.map((r) => ({ l: `<span class="tb ${TCLS[r.type] || ""}">${h(r.type)}</span> ${h(r.party || "(no party)")}`, s: `${dmy(r.date)}${r.number ? " · #" + r.number : ""}`, r: money(r.amount), id: r.party, raw: true })))}</div></div>`;
+  }
   function vOverview() {
     const t = today(), o = R.overview(D.ledgers, D.vouchers, t), mo = R.monthly(D.ledgers, D.vouchers, D.fy), cur = mo.find((x) => x.month === t.slice(0, 7)) || {};
     const side = D.rage || "recv", ag = R.ageing(D.ledgers, D.vouchers, side, t), dbk = R.dayBook(D.vouchers, t, t), salesToday = (dbk.totals && dbk.totals.Sales) || 0;
@@ -390,7 +410,7 @@
     const row = (l, v, c) => `<div class="hrow"><span>${l}</span><b class="${c || ""}">${v}</b></div>`;
     const sideBtns = `<div class="seg2"><button data-rage="recv" class="${side === "recv" ? "on" : ""}">Owed to you</button><button data-rage="pay" class="${side === "pay" ? "on" : ""}">You owe</button></div>`;
     const AGN = ["0–30 days", "31–60 days", "61–90 days", "90+ days"];
-    return `${stamp()}${setupBanner()}${approvalBanner()}<div class="ovgrid"><div class="ovl">
+    return `${stamp()}${setupBanner()}${quickBar()}${attention(t)}<div class="ovgrid"><div class="ovl">
     <div class="hero"><div class="hd">${h(dt)}</div><small>Owed to you</small><div class="big-n">${money(o.owed)}</div>
       <div class="dim" style="margin:0 0 10px">${o.nRecv} ${o.nRecv === 1 ? "party owes" : "parties owe"} you. That is ${lakh(diff)} ${diff >= 0 ? "more" : "less"} than you owe.</div>
       ${row("You owe", money(o.owe), "dr-c")}${row("Cash and bank", money(o.cash) + (o.cash < 0 ? " (overdrawn)" : ""), o.cash < 0 ? "dr-c" : "")}${row("Sales today", money(salesToday), "cr-c")}${row("Receipts today", money(o.recToday), "cr-c")}${row("Paid today", money(o.payToday))}</div></div><div class="ovr">
@@ -404,7 +424,7 @@
       <div class="agebody">${donut(ag.buckets, ag.total, lakh(ag.total))}<div class="agel">${ag.buckets.map((b, i) => `<div><span class="lg" style="background:${AGC[i]}"></span>${AGN[i]}<b>${lakh(b)}</b></div>`).join("")}</div></div></div></div></div>
     <div class="ovlists"><div><h3>Who owes you most</h3><div class="card">${rowsHtml(o.topRecv.map((x, i) => ({ l: `${i + 1}. ${x.name}`, r: money(x.amt), id: x.name })))}</div>
 </div><div><h3>You owe most</h3><div class="card">${rowsHtml(o.topPay.map((x, i) => ({ l: `${i + 1}. ${x.name}`, r: money(x.amt), id: x.name })))}</div></div>
-    <div><h3>Cash and bank ledgers</h3><div class="card">${rowsHtml(o.cashLedgers.map((x) => ({ l: x.name, r: money(x.amt), rs: x.amt < 0 ? "overdraft" : "", id: x.name })))}</div></div></div>`;
+    <div><h3>Cash and bank ledgers</h3><div class="card">${rowsHtml(o.cashLedgers.map((x) => ({ l: x.name, r: money(x.amt), rs: x.amt < 0 ? "overdraft" : "", id: x.name })))}</div></div>${monthCompareCard()}${latestCard()}</div>`;
   }
 
   function rangeOf(k) {
@@ -919,7 +939,7 @@
     <div class="range" style="margin-top:12px">${st > 0 ? '<button data-wz="back">Back</button>' : ""}${st < 4 ? '<button class="on" data-wz="next">Next</button>' : '<button class="on" data-wz="finish">Save setup</button>'}</div>`;
   }
   document.addEventListener("click", async (e) => {
-    const g = e.target.closest("[data-v-go]"); if (g) { showView(g.dataset.vGo); return; }
+    const g = e.target.closest("[data-v-go]"); if (g) { showView(g.dataset.vGo); window.scrollTo(0, 0); return; }
     const b = e.target.closest("[data-wz]"); if (!b) return; const a = b.dataset.wz, d = WZ.d;
     if (a === "type") { d.type = b.dataset.k; d.addons = Object.assign({}, BT.find((x) => x[0] === d.type)[2]); rerender(); return; }
     if (a === "back") { WZ.step = Math.max(0, WZ.step - 1); WZ.msg = ""; rerender(); return; }

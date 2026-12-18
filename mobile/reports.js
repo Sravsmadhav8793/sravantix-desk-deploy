@@ -251,5 +251,13 @@
     const rows = ledgers.rows.filter((r) => /^tds\b/i.test(r.name) || (/duties/i.test(r.parent) && /\btds\b/i.test(r.name))).map((r) => ({ name: r.name, bal: r2(r.closing) }));
     return { rows, payable: r2(rows.reduce((s, x) => s + (x.bal > 0 ? x.bal : 0), 0)) };
   }
-  return { tdsQuarter, tdsDue, tdsBalances, groupDays, typeCounts, ledgerTabs, filterLedgers, statementMonths, statementTotals, topHeads, csv, monthList, monthly, profit, ageing, topParties, natureOf, checks, fyRange, monthStart, groupChain, kindOf, buildLedgers, overview, dayBook, statement, contractors, r2 };
+
+  /* this month against last month, for the Overview. pct is null when last month had nothing to compare with */
+  function compare(mo, today) {
+    const cur = today.slice(0, 7), d = new Date(cur + "-01T00:00:00Z"); d.setUTCMonth(d.getUTCMonth() - 1);
+    const prev = d.toISOString().slice(0, 7), c = mo.find((x) => x.month === cur) || {}, p = mo.find((x) => x.month === prev) || {}, out = {};
+    ["sales", "purchases", "receipts", "payments"].forEach((k) => { const a = c[k] || 0, b = p[k] || 0; out[k] = { cur: a, prev: b, pct: b ? Math.round(((a - b) / b) * 1000) / 10 : null }; });
+    return out;
+  }
+  return { compare, tdsQuarter, tdsDue, tdsBalances, groupDays, typeCounts, ledgerTabs, filterLedgers, statementMonths, statementTotals, topHeads, csv, monthList, monthly, profit, ageing, topParties, natureOf, checks, fyRange, monthStart, groupChain, kindOf, buildLedgers, overview, dayBook, statement, contractors, r2 };
 });

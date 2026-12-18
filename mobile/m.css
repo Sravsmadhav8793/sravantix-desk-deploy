@@ -190,3 +190,5 @@ body[data-view=entry] main{max-width:560px}
 
 .bdg{font-style:normal;position:absolute;top:2px;right:6px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--bad);color:#fff;font-size:10.5px;font-weight:700;line-height:17px;text-align:center}
 #tabs button{position:relative}.tvdue .rw small{display:block}
+
+.attn{padding:12px 16px;margin-bottom:14px}.attn .rw.tap{cursor:pointer}.attn .r{color:var(--mute);font-size:20px}.quick{margin:2px 0 12px}
