@@ -748,6 +748,27 @@
   /* ---------- Bank Match ---------- */
   const B = { rows: [], file: "", bank: "", filter: "all", err: "", busy: false };
   function loadXlsx() { return new Promise((res, rej) => { if (window.XLSX) return res(); const s = document.createElement("script"); s.src = "/xlsx.js"; s.onload = res; s.onerror = () => rej(new Error("Could not load the Excel reader")); document.head.appendChild(s); }); }
+  function loadPdf() { return new Promise((res, rej) => { if (window.pdfjsLib) { window.pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.js"; return res(); } const s = document.createElement("script"); s.src = "/pdf.js"; s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.js"; res(); }; s.onerror = () => rej(new Error("Could not load the PDF reader")); document.head.appendChild(s); }); }
+  async function pdfStatementRows(buf) { // text PDFs only: lines of positioned text, like the PC extension reads them
+    await loadPdf(); let pdf, pw;
+    for (let k = 0; k < 3 && !pdf; k++) {
+      try { pdf = await window.pdfjsLib.getDocument({ data: buf.slice(0), password: pw, isEvalSupported: false }).promise; }
+      catch (e) { if (e && e.name === "PasswordException") { pw = prompt((e.code === 2 ? "Wrong password. " : "") + "This PDF is password protected. Password:"); if (!pw) throw new Error("This PDF is password protected."); } else throw e; }
+    }
+    if (!pdf) throw new Error("Wrong PDF password.");
+    const out = [];
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const tc = await (await pdf.getPage(p)).getTextContent();
+      const items = tc.items.filter((i) => i.str !== undefined && i.str.trim() !== "").map((i) => ({ x: i.transform[4], y: i.transform[5], w: i.width || i.str.length * 4, str: i.str }));
+      items.sort((a, b) => b.y - a.y || a.x - b.x);
+      let cur = null; const pl = [];
+      for (const it of items) { if (cur && Math.abs(cur.y - it.y) <= 2.6) cur.items.push(it); else { cur = { y: it.y, items: [it], page: p }; pl.push(cur); } }
+      pl.forEach((l) => l.items.sort((a, b) => a.x - b.x)); out.push(...pl);
+    }
+    const rows = window.Invoice.statementFromLines(out);
+    if (!rows.length) throw new Error("No transactions found in this PDF. If it is a scanned picture, ask the bank for the Excel/CSV or a text PDF.");
+    return { rows };
+  }
   const localRefsFromQueue = () => { const o = {}; (Q.list || []).filter((q) => q.status === "done" || q.status === "waiting" || q.status === "sending").forEach((q) => { if (q.meta && q.meta.ref && (!q.meta.company || q.meta.company === S.company)) o[q.meta.ref] = new Date().toISOString(); }); return o; };
   const dshift = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
   async function bankDedupe(rows) {
@@ -759,9 +780,9 @@
     B.err = ""; B.busy = true; rerender();
     try {
       await loadXlsx();
-      if (/\.pdf$/i.test(file.name)) throw new Error("PDF statements are read in the PC extension. Here use the Excel or CSV statement from the bank.");
       const buf = await file.arrayBuffer(); let parsed = null, last = null;
-      if (C.isTextStatement(file.name)) parsed = C.statementFromText(C.decodeText(buf));
+      if (/\.pdf$/i.test(file.name)) parsed = await pdfStatementRows(buf);
+      else if (C.isTextStatement(file.name)) parsed = C.statementFromText(C.decodeText(buf));
       else {
         const wb = XLSX.read(buf, { type: "array", raw: true });
         for (const n of wb.SheetNames) { try { const p = C.parseStatement(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: "" })); if (p.rows.length) { parsed = p; break; } } catch (e) { last = e; } }
@@ -777,9 +798,9 @@
   }
   function vBank() {
     const banks = (S.banks.length ? S.banks : S.ledgers).map((l) => l.name), cnt = (st) => B.rows.filter((r) => r.status === st).length;
-    const head = `<div class="dim">Upload the bank's Excel or CSV statement. Lines already in Tally are marked; the missing ones can be queued.</div>
+    const head = `<div class="dim">Upload the bank's statement (Excel, CSV or a text PDF). Lines already in Tally are marked; the missing ones can be queued.</div>
       <label>Bank ledger<select id="bkbank">${banks.map((n) => `<option ${n === (B.bank || (ls.get("adm_bank", "")) ) ? "selected" : ""}>${h(n)}</option>`).join("")}</select></label>
-      <label>Statement file<input type="file" id="bankfile" accept=".xlsx,.xls,.csv,.txt,.tsv,.sta,.mt940,.940"></label>
+      <label>Statement file<input type="file" id="bankfile" accept=".xlsx,.xls,.csv,.txt,.tsv,.sta,.mt940,.940,.pdf"></label>
       <label class="chk"><input type="checkbox" id="bdry" ${S.dry ? "checked" : ""}> Dry run (nothing is sent)</label>${B.busy ? '<div class="dim">Reading and matching with Tally…</div>' : ""}${B.err ? `<div class="warn bad">${h(B.err)}</div>` : ""}`;
     if (!B.rows.length) return head;
     const f = B.filter, shown = B.rows.filter((r) => f === "all" || (f === "new" && r.status === "new") || (f === "in" && (r.status === "dup-tally" || r.status === "dup-local")) || (f === "maybe" && r.status === "maybe"));
@@ -982,7 +1003,7 @@
     const catChips = [["all", "All"], ["payment", "Payment photos"], ["bank", "Bank statements"], ["invoice", "Invoices"], ["other", "Other"]].map(([k, n]) => `<button data-ic="${k}" class="${PH.cat === k ? "on" : ""}">${n}${k === "all" ? "" : " " + all.filter((f) => f.cat === k).length}</button>`).join("");
     const stChips = [["new", "New"], ["review", "Needs a look"], ["posted", "Done"], ["skipped", "Skipped"], ["all", "Any"]].map(([k, n]) => `<button data-is="${k}" class="${PH.st === k ? "on" : ""}">${n}${k === "all" ? "" : " " + cnt(k)}</button>`).join("");
     const btn = (a, t) => `<button class="btn" style="min-height:34px;padding:4px 10px" ${a}>${t}</button>`;
-    const row = (f) => { const [lab, cls] = PST[f.status] || PST.new, bm = f.cat === "bank" && /^(xlsx|xls|csv|txt|tsv|sta|mt940|940)$/.test(f.ext);
+    const row = (f) => { const [lab, cls] = PST[f.status] || PST.new, bm = f.cat === "bank" && /^(xlsx|xls|csv|txt|tsv|sta|mt940|940|pdf)$/.test(f.ext);
       return `<div class="rw" style="align-items:center"><div style="display:flex;gap:12px;align-items:center;min-width:0">${isImg(f) ? `<img data-pimg="${h(f.f)}" alt="" style="width:56px;height:72px;object-fit:cover;border-radius:10px;background:var(--soft)">` : `<div class="badge ${f.ext === "pdf" ? "maybe" : "in"}" style="width:56px;height:72px;display:flex;align-items:center;justify-content:center;border-radius:10px;font-size:13px">${h(f.ext.toUpperCase())}</div>`}<div style="min-width:0"><div style="word-break:break-word">${h(f.name)}</div><small>${h(CATN[f.cat])} · ${h(f.time)} · ${Math.round(f.size / 1024)} KB</small><span class="${cls}">${lab}</span></div></div>
       <div class="r" style="display:flex;flex-direction:column;gap:6px">${bm ? btn(`data-ibank="${h(f.f)}"`, "Bank Match") : btn(`data-iopen="${h(f.f)}"`, "Open")}${btn(`data-im="${h(f.f)}|posted"`, "Done")}${btn(`data-im="${h(f.f)}|review"`, "Look")}${btn(`data-im="${h(f.f)}|skipped"`, "Skip")}</div></div>`; };
     return `<div class="dim">Folder on your PC: ${h(d.dir || "")}<br>Put files in it (WhatsApp photos land in WhatsApp, or use Add below).</div>

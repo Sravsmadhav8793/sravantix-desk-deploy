@@ -174,7 +174,7 @@ STATIC = {
     "/manifest.webmanifest": ("mobile/manifest.webmanifest", "application/manifest+json"),
     "/entries.js": ("mobile/entries.js", "application/javascript; charset=utf-8"), "/rules.js": ("mobile/rules.js", "application/javascript; charset=utf-8"),
     "/reports.js": ("mobile/reports.js", "application/javascript; charset=utf-8"), "/invoice.js": ("invoice.js", "application/javascript; charset=utf-8"),
-    "/core.js": ("core.js", "application/javascript; charset=utf-8"), "/xlsx.js": ("lib/xlsx.full.min.js", "application/javascript; charset=utf-8"),
+    "/core.js": ("core.js", "application/javascript; charset=utf-8"), "/xlsx.js": ("lib/xlsx.full.min.js", "application/javascript; charset=utf-8"), "/pdf.js": ("lib/pdf.min.js", "application/javascript; charset=utf-8"), "/pdf.worker.js": ("lib/pdf.worker.min.js", "application/javascript; charset=utf-8"),
     "/icon.png": ("icons/icon128.png", "image/png"), "/favicon.ico": ("icons/icon128.png", "image/png"),
 }
 FAILS = {}; FL = threading.Lock(); PAIR = {}
