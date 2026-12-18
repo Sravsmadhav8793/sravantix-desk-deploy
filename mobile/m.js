@@ -362,7 +362,7 @@
     startLoad(full); return early ? D.early : D.loading;
   }
   const stamp = () => `<div class="dim">${h(D.fy.label)} · ${D.offline ? `<span class="dr-c">Offline copy from ${new Date(D.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. Tally not reachable.</span>` : (D.partial ? `<span class="live">Loading months ${D.prog}…</span>` : "updated " + new Date(D.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }))} · <a href="#" data-refresh style="color:var(--acc)">Refresh</a> · <a href="#" data-refresh-all style="color:var(--acc)">Reload all months</a>${D.ledgers.flipped ? " · balance sign auto-corrected" : ""}${D.failedMonths ? ` · <span class="dr-c">${D.failedMonths} month(s) did not load. Tap Refresh.</span>` : ""}</div>`;
-  const rowsHtml = (a) => a.map((x) => `<div class="rw${x.id ? " tap" : ""}" ${x.id ? `data-led="${h(x.id)}"` : ""}><div>${h(x.l)}${x.s ? `<small>${h(x.s)}</small>` : ""}</div><div class="r">${x.r}${x.rs ? `<small>${x.rs}</small>` : ""}</div></div>`).join("") || `<div class="rw"><div class="hint">Nothing to show.</div></div>`;
+  const rowsHtml = (a) => a.map((x) => `<div class="rw${x.id ? " tap" : ""}" ${x.id ? `data-led="${h(x.id)}"` : ""}><div>${x.raw ? x.l : h(x.l)}${x.s ? `<small>${h(x.s)}</small>` : ""}</div><div class="r">${x.r}${x.rs ? `<small>${x.rs}</small>` : ""}</div></div>`).join("") || `<div class="rw"><div class="hint">Nothing to show.</div></div>`;
 
   /* ---- small drawing helpers for the rich Overview ---- */
   const ICON = { up: "M3 17l6-6 4 4 8-8M15 7h6v6", down: "M3 7l6 6 4-4 8 8M15 17h6v-6", clock: "M12 7v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z", wallet: "M3 7h15a3 3 0 013 3v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7zm0 0l12-3v3M16 14h2", bank: "M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18" };
@@ -415,28 +415,63 @@
   }
   const rangeBar = (cur) => `<div class="range">${[["today", "Today"], ["week", "7 days"], ["month", "This month"], ["fy", "This FY"]].map(([k, n]) => `<button data-range="${k}" class="${cur === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
 
+  function downloadCsv(kind) {
+    let name, text;
+    if (kind === "daybook") { const { rows } = dbRows(); name = "daybook"; text = R.csv(["Date", "Type", "Number", "Party", "Amount", "Reference", "Narration"], rows.map((r) => [r.date, r.type, r.number, r.party, r.amount, r.reference, r.narration])); }
+    else if (kind === "ledgers") { const f = R.filterLedgers(D.ledgers.rows, { kind: D.lkind || "all", q: D.cq, sort: D.lsort }); name = "ledgers"; text = R.csv(["Ledger", "Group", "Closing", "Dr/Cr"], f.rows.map((r) => [r.name, r.parent, Math.abs(r.closing).toFixed(2), r.closing < -0.005 ? "Dr" : r.closing > 0.005 ? "Cr" : ""])); }
+    else { const x = stLines(D.led); if (!x) return; name = "statement-" + D.led.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 40); text = R.csv(["Date", "Type", "Number", "Narration", "Debit", "Credit", "Balance", "Dr/Cr"], x.asc.map((l) => [l.date, l.type, l.number, l.narration, l.debit || "", l.credit || "", Math.abs(l.balance).toFixed(2), drcr(l.balance)])); }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + text], { type: "text/csv;charset=utf-8" })); a.download = name + "-" + today() + ".csv";
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  const TCLS = { Payment: "bad", Receipt: "ok", Sales: "ok", Purchase: "warn", Journal: "info", Contra: "info" };
+  const dayLabel = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+  function dbRows() {
+    const [f, t] = rangeOf(D.range), d = R.dayBook(D.vouchers, f, t), q = D.q.toLowerCase().trim();
+    const base = d.rows.filter((r) => !q || (r.party + " " + r.narration + " " + r.reference + " " + r.type).toLowerCase().includes(q));
+    return { d, base, rows: base.filter((r) => !D.dtype || r.type === D.dtype) };
+  }
   function vDaybook() {
-    const [f, t] = rangeOf(D.range), d = R.dayBook(D.vouchers, f, t);
-    const q = D.q.toLowerCase().trim(), rows = d.rows.filter((r) => !q || (r.party + " " + r.narration + " " + r.reference + " " + r.type).toLowerCase().includes(q));
-    const tot = Object.entries(d.totals).map(([k, v]) => `<span class="pill">${h(k)} ${money(v)}</span>`).join(" ");
-    return `${stamp()}${rangeBar(D.range)}<input id="dbq" placeholder="Search party, narration, UTR" value="${h(D.q)}"><div class="range" style="margin-top:10px">${tot}</div>
-    <div class="card">${rowsHtml(rows.slice(0, 150).map((r) => ({ l: r.party || "(no party)", s: `${dmy(r.date)} · ${r.type}${r.number ? " #" + r.number : ""}${r.reference ? " · " + r.reference : ""}`, r: money(r.amount), id: r.party })))}</div>
-    ${rows.length > 150 ? `<div class="dim">Showing 150 of ${rows.length}. Narrow the search.</div>` : `<div class="dim">${rows.length} vouchers</div>`}`;
+    const { d, base, rows } = dbRows(), cnt = R.typeCounts(base);
+    const types = Object.keys(cnt).sort((x, y) => cnt[y] - cnt[x]);
+    const chips = `<div class="range"><button data-dtype="" class="${!D.dtype ? "on" : ""}">All ${base.length}</button>${types.map((k) => `<button data-dtype="${h(k)}" class="${D.dtype === k ? "on" : ""}">${h(k)} ${cnt[k]}</button>`).join("")}</div>`;
+    const days = R.groupDays(rows.slice(0, 200));
+    const body = days.map((g) => `<div class="dh"><b>${h(dayLabel(g.date))}</b><span>${g.rows.length} ${g.rows.length === 1 ? "voucher" : "vouchers"} · ${money(g.total)}</span></div><div class="card">${rowsHtml(g.rows.map((r) => ({ l: `<span class="tb ${TCLS[r.type] || ""}">${h(r.type)}</span> ${h(r.party || "(no party)")}`.replace(/&amp;/g, "&amp;"), s: `${r.number ? "#" + r.number : ""}${r.reference ? " · " + r.reference : ""}${r.narration ? " · " + r.narration.slice(0, 60) : ""}`.replace(/^ · /, ""), r: money(r.amount), id: r.party })).map((x) => ({ ...x, raw: true })))}</div>`).join("");
+    return `${stamp()}${rangeBar(D.range)}<input id="dbq" placeholder="Search party, narration, UTR" value="${h(D.q)}">${chips}
+    <div class="kpis"><div class="kpi"><small>Vouchers</small><b>${rows.length}</b></div><div class="kpi"><small>Total value</small><b>${money(rows.reduce((s, r) => s + r.amount, 0))}</b></div></div>
+    ${body || '<div class="card"><div class="rw"><div class="hint">Nothing in this period.</div></div></div>'}
+    ${rows.length > 200 ? `<div class="dim">Showing the newest 200 of ${rows.length}. Narrow the search or the type.</div>` : ""}
+    <div class="range" style="margin-top:12px"><button data-csv="daybook">Download as CSV (${rows.length})</button></div>`;
   }
 
+  const LK = [["all", "All"], ["debtor", "Debtors"], ["creditor", "Creditors"], ["cash", "Cash & bank"], ["income", "Income"], ["expense", "Expenses"], ["other", "Other"]];
   function vLedgers() {
     if (D.led) return vStatement(D.led);
-    const q = D.cq.toLowerCase().trim(), rows = D.ledgers.rows.filter((r) => !q || (r.name + " " + r.parent).toLowerCase().includes(q)).sort((a, b) => Math.abs(b.closing) - Math.abs(a.closing));
-    return `${stamp()}<input id="lq" placeholder="Search ledgers" value="${h(D.cq)}"><div class="dim">${rows.length} ledgers</div>
-    <div class="card">${rowsHtml(rows.slice(0, 120).map((r) => ({ l: r.name, s: r.parent, r: `<span class="${r.closing < 0 ? "dr-c" : "cr-c"}">${money(r.closing)} ${drcr(r.closing)}</span>`, id: r.name })))}</div>`;
+    const tabs = R.ledgerTabs(D.ledgers.rows), kind = D.lkind || "all", f = R.filterLedgers(D.ledgers.rows, { kind, q: D.cq, sort: D.lsort });
+    const chips = `<div class="range">${LK.filter(([k]) => k === "all" || tabs[k]).map(([k, n]) => `<button data-lkind="${k}" class="${kind === k ? "on" : ""}">${n} ${tabs[k]}</button>`).join("")}</div>`;
+    return `${stamp()}<input id="lq" placeholder="Search ledgers" value="${h(D.cq)}">${chips}
+    <div class="kpis"><div class="kpi"><small>Total Dr</small><b class="dr-c">${money(f.dr)}</b></div><div class="kpi"><small>Total Cr</small><b class="cr-c">${money(f.cr)}</b></div></div>
+    <div class="dsp"><span class="dim" style="margin:0">${f.rows.length} ledgers${f.rows.length > 150 ? ", showing the first 150" : ""}</span><div class="seg2"><button data-lsort="big" class="${D.lsort !== "az" ? "on" : ""}">Biggest</button><button data-lsort="az" class="${D.lsort === "az" ? "on" : ""}">A to Z</button></div></div>
+    <div class="card">${rowsHtml(f.rows.slice(0, 150).map((r) => ({ l: r.name, s: r.parent, r: `<span class="${r.closing < 0 ? "dr-c" : "cr-c"}">${money(r.closing)} ${drcr(r.closing)}</span>`, id: r.name })))}</div>
+    <div class="range" style="margin-top:12px"><button data-csv="ledgers">Download as CSV (${f.rows.length})</button></div>`;
+  }
+  function stLines(name) {
+    const st = R.statement(name, D.ledgers, D.vouchers, D.fy.from, D.fy.to); if (!st) return null;
+    const q = (D.sq || "").toLowerCase().trim(), asc = st.lines.filter((l) => !q || (l.narration + " " + l.type + " " + l.number).toLowerCase().includes(q));
+    return { st, asc };
   }
   function vStatement(name) {
-    const st = R.statement(name, D.ledgers, D.vouchers, D.fy.from, D.fy.to);
-    if (!st) { D.led = ""; return vLedgers(); }
-    const lines = st.lines.slice().reverse();
+    const x = stLines(name);
+    if (!x) { D.led = ""; return vLedgers(); }
+    const { st, asc } = x, lines = asc.slice().reverse(), tot = R.statementTotals(asc), months = R.statementMonths(st.lines);
+    const mx = Math.max(1, ...months.map((m) => Math.max(m.debit, m.credit)));
     return `<button class="btn" data-back>← Ledgers</button><h3 style="color:var(--tx);font-size:18px">${h(name)}</h3><div class="dim">${h(st.parent)} · ${h(D.fy.label)}</div>
-    <div class="kpis"><div class="kpi"><small>Opening (${h(D.fy.label)})</small><b>${money(st.opening)} ${drcr(st.opening)}</b></div><div class="kpi"><small>Closing</small><b>${money(st.closing)} ${drcr(st.closing)}</b></div></div>
-    <div class="card">${rowsHtml(lines.slice(0, 200).map((l) => ({ l: l.narration || l.type, s: `${dmy(l.date)} · ${l.type}${l.number ? " #" + l.number : ""}`, r: `<span class="${l.debit ? "dr-c" : "cr-c"}">${money(l.debit || l.credit)} ${l.debit ? "Dr" : "Cr"}</span>`, rs: `bal ${money(l.balance)} ${drcr(l.balance)}` })))}</div>`;
+    <div class="kpis"><div class="kpi"><small>Opening (${h(D.fy.label)})</small><b>${money(st.opening)} ${drcr(st.opening)}</b></div><div class="kpi"><small>Closing</small><b>${money(st.closing)} ${drcr(st.closing)}</b></div>
+    <div class="kpi"><small>Total debit</small><b class="dr-c">${money(tot.debit)}</b></div><div class="kpi"><small>Total credit</small><b class="cr-c">${money(tot.credit)}</b></div></div>
+    ${months.length > 1 ? `<h3>Month by month</h3><div class="card">${months.map((m) => `<div class="brow"><span>${MN[+m.month.slice(5) - 1]} ${m.month.slice(2, 4)}</span><div><div class="bar dbar" style="width:${Math.round((m.debit / mx) * 100)}%"></div><div class="bar cbar" style="width:${Math.round((m.credit / mx) * 100)}%"></div></div><span class="mclose">${money(m.closing)} ${drcr(m.closing)}</span></div>`).join("")}<div class="dim" style="margin:6px 0 0"><span class="lg" style="background:#c62839"></span>Debit <span class="lg" style="background:#0b7a4b;margin-left:10px"></span>Credit, with the closing balance of each month</div></div>` : ""}
+    <input id="sq" placeholder="Search this ledger" value="${h(D.sq || "")}">
+    <div class="card">${rowsHtml(lines.slice(0, 200).map((l) => ({ l: l.narration || l.type, s: `${dmy(l.date)} · ${l.type}${l.number ? " #" + l.number : ""}`, r: `<span class="${l.debit ? "dr-c" : "cr-c"}">${money(l.debit || l.credit)} ${l.debit ? "Dr" : "Cr"}</span>`, rs: `bal ${money(l.balance)} ${drcr(l.balance)}` })))}</div>
+    <div class="dim">${asc.length} entries${asc.length > 200 ? ", showing the newest 200" : ""}</div>
+    <div class="range"><button data-csv="statement">Download statement as CSV (${asc.length})</button></div>`;
   }
 
   function vContractors() {
@@ -658,6 +693,7 @@
     <h3>Profit (${h(D.fy.label)})</h3><div class="kpis"><div class="kpi"><small>Income</small><b class="cr-c">${money(p.income)}</b></div><div class="kpi"><small>Expenses</small><b class="dr-c">${money(p.expenses)}</b></div>
     <div class="kpi"><small>${p.net >= 0 ? "Net profit" : "Net loss"}</small><b class="${p.net >= 0 ? "cr-c" : "dr-c"}">${money(p.net)}</b></div><div class="kpi"><small>Margin</small><b>${p.margin}%</b></div></div>
     <div class="dim">From income and expense ledger balances. Stock adjustments are not included.</div>
+    ${(() => { const th = R.topHeads(D.ledgers, 6), blk = (t, g, c) => g.rows.length ? `<h3>${t}</h3><div class="card">${g.rows.map((x) => `<div class="brow hrow2"><span class="hn">${h(x.name)}</span><div><div class="bar" style="width:${Math.max(2, Math.round(x.pct))}%;background:${c}"></div></div><span>${money(x.amt)} <small>${x.pct}%</small></span></div>`).join("")}${g.more ? `<div class="dim" style="margin:6px 0 0">and ${g.more} more heads</div>` : ""}</div>` : ""; return blk("Where the money comes from", th.income, "#0b7a4b") + blk("Where the money goes", th.expense, "#c62839"); })()}
     <h3>Month by month</h3>${chips([["sales", "Sales"], ["purchases", "Purchases"], ["receipts", "Receipts"], ["payments", "Payments"]], key, "data-rm")}
     <div class="card">${mo.map((x) => `<div class="brow"><span>${MN[+x.month.slice(5) - 1]} ${x.month.slice(2, 4)}</span><div><div class="bar" style="width:${Math.round((x[key] / max) * 100)}%"></div></div><span>${x[key] ? money(x[key]) : "-"}</span></div>`).join("")}</div>
     <h3>Bills by age</h3>${chips([["recv", "Owed to you"], ["pay", "You owe"]], side, "data-rage")}
@@ -870,13 +906,17 @@
     if (t.closest("[data-refresh],[data-refresh-all]")) { e.preventDefault(); const all = !!t.closest("[data-refresh-all]"); try { await loadData(true, true, all); rerender(); } catch (err) { banner(err.message, "bad"); } return; }
     if (t.dataset && t.dataset.range) { D.range = t.dataset.range; rerender(); return; }
     if (t.dataset && t.dataset.crange) { D.crange = t.dataset.crange; rerender(); return; }
+    if (t.dataset && t.dataset.dtype !== undefined) { D.dtype = t.dataset.dtype; rerender(); return; }
+    if (t.dataset && t.dataset.lkind) { D.lkind = t.dataset.lkind; rerender(); return; }
+    if (t.dataset && t.dataset.lsort) { D.lsort = t.dataset.lsort; rerender(); return; }
+    if (t.dataset && t.dataset.csv) { downloadCsv(t.dataset.csv); return; }
     if (t.dataset && t.dataset.rm) { D.rm = t.dataset.rm; rerender(); return; }
     if (t.dataset && t.dataset.rage) { D.rage = t.dataset.rage; rerender(); return; }
-    if (t.closest("[data-back]")) { D.led = ""; showView("ledgers"); return; }
+    if (t.closest("[data-back]")) { D.led = ""; D.sq = ""; showView("ledgers"); return; }
     const row = t.closest("[data-led]");
     if (row && D.view !== "entry") { D.led = row.dataset.led; await showView("ledgers"); window.scrollTo(0, 0); }
   });
-  document.addEventListener("input", (e) => { if (e.target.id === "dbq") { D.q = e.target.value; rerender(true); } if (e.target.id === "lq") { D.cq = e.target.value; rerender(true); } if (e.target.id === "iq") { D.iq = e.target.value; rerender(true); } });
+  document.addEventListener("input", (e) => { if (e.target.id === "dbq") { D.q = e.target.value; rerender(true); } if (e.target.id === "lq") { D.cq = e.target.value; rerender(true); } if (e.target.id === "sq") { D.sq = e.target.value; rerender(true); } if (e.target.id === "iq") { D.iq = e.target.value; rerender(true); } });
 
   window.__resetData = () => { D.ledgers = null; D.led = ""; };
   $("#date").value = new Date().toLocaleDateString("en-CA");

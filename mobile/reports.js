@@ -186,5 +186,49 @@
     return { customers: top(cust), payees: top(pay) };
   }
 
-  return { monthList, monthly, profit, ageing, topParties, natureOf, checks, fyRange, monthStart, groupChain, kindOf, buildLedgers, overview, dayBook, statement, contractors, r2 };
+
+  /* ---- Day Book helpers ---- */
+  function groupDays(rows) { // rows are already newest first
+    const out = [], by = new Map();
+    rows.forEach((r) => { let g = by.get(r.date); if (!g) { g = { date: r.date, rows: [], total: 0 }; by.set(r.date, g); out.push(g); } g.rows.push(r); g.total = r2(g.total + r.amount); });
+    return out;
+  }
+  function typeCounts(rows) { const o = {}; rows.forEach((r) => { o[r.type] = (o[r.type] || 0) + 1; }); return o; }
+
+  /* ---- Ledger list helpers ---- */
+  const KIND_OF_ROW = (r) => r.kind === "debtor" ? "debtor" : r.kind === "creditor" ? "creditor" : r.kind === "cash" ? "cash"
+    : (r.nature === "sales" || r.nature === "income") ? "income" : (r.nature === "purchase" || r.nature === "expense") ? "expense" : "other";
+  function ledgerTabs(rows) { const c = { all: rows.length, debtor: 0, creditor: 0, cash: 0, income: 0, expense: 0, other: 0 }; rows.forEach((r) => { c[KIND_OF_ROW(r)]++; }); return c; }
+  function filterLedgers(rows, o) {
+    o = o || {}; const q = (o.q || "").toLowerCase().trim();
+    let out = rows.filter((r) => (!o.kind || o.kind === "all" || KIND_OF_ROW(r) === o.kind) && (!q || (r.name + " " + r.parent).toLowerCase().includes(q)));
+    out = out.slice().sort(o.sort === "az" ? (a, b) => a.name.localeCompare(b.name) : (a, b) => Math.abs(b.closing) - Math.abs(a.closing));
+    const dr = r2(out.reduce((s, r) => s + (r.closing < 0 ? -r.closing : 0), 0)), cr = r2(out.reduce((s, r) => s + (r.closing > 0 ? r.closing : 0), 0));
+    return { rows: out, dr, cr };
+  }
+  /* month-wise debit/credit and closing balance of one statement (lines oldest first) */
+  function statementMonths(lines) {
+    const out = [], by = new Map();
+    lines.forEach((l) => { const m = l.date.slice(0, 7); let g = by.get(m); if (!g) { g = { month: m, debit: 0, credit: 0, closing: 0, n: 0 }; by.set(m, g); out.push(g); } g.debit = r2(g.debit + l.debit); g.credit = r2(g.credit + l.credit); g.closing = l.balance; g.n++; });
+    return out;
+  }
+  function statementTotals(lines) { return { debit: r2(lines.reduce((s, l) => s + l.debit, 0)), credit: r2(lines.reduce((s, l) => s + l.credit, 0)), n: lines.length }; }
+
+  /* ---- biggest expense and income heads, with share of the total ---- */
+  function topHeads(ledgers, n) {
+    n = n || 8; const exp = [], inc = [];
+    ledgers.rows.forEach((r) => {
+      if (r.nature === "expense" || r.nature === "purchase") { if (-r.closing > 0.005) exp.push({ name: r.name, group: r.parent, amt: r2(-r.closing) }); }
+      else if (r.nature === "sales" || r.nature === "income") { if (r.closing > 0.005) inc.push({ name: r.name, group: r.parent, amt: r2(r.closing) }); }
+    });
+    const fin = (a) => { const tot = a.reduce((s, x) => s + x.amt, 0); a.sort((x, y) => y.amt - x.amt); return { total: r2(tot), rows: a.slice(0, n).map((x) => ({ ...x, pct: tot ? Math.round((x.amt / tot) * 1000) / 10 : 0 })), more: Math.max(0, a.length - n) }; };
+    return { expense: fin(exp), income: fin(inc) };
+  }
+
+  /* ---- CSV for download (Excel-friendly, quotes doubled) ---- */
+  function csv(headers, rows) {
+    const q = (v) => { v = v == null ? "" : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    return [headers].concat(rows).map((r) => r.map(q).join(",")).join("\r\n") + "\r\n";
+  }
+  return { groupDays, typeCounts, ledgerTabs, filterLedgers, statementMonths, statementTotals, topHeads, csv, monthList, monthly, profit, ageing, topParties, natureOf, checks, fyRange, monthStart, groupChain, kindOf, buildLedgers, overview, dayBook, statement, contractors, r2 };
 });
