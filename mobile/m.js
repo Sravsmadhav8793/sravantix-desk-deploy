@@ -363,7 +363,9 @@
     startLoad(full); return early ? D.early : D.loading;
   }
   const stamp = () => `<div class="dim">${h(D.fy.label)} · ${D.offline ? `<span class="dr-c">Offline copy from ${new Date(D.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. Tally not reachable.</span>` : (D.partial ? `<span class="live">Loading months ${D.prog}…</span>` : "updated " + new Date(D.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }))} · <a href="#" data-refresh style="color:var(--acc)">Refresh</a> · <a href="#" data-refresh-all style="color:var(--acc)">Reload all months</a>${D.ledgers.flipped ? " · balance sign auto-corrected" : ""}${D.failedMonths ? ` · <span class="dr-c">${D.failedMonths} month(s) did not load. Tap Refresh.</span>` : ""}</div>`;
-  const rowsHtml = (a) => a.map((x) => `<div class="rw${x.id ? " tap" : ""}" ${x.id ? `data-led="${h(x.id)}"` : ""}><div>${x.raw ? x.l : h(x.l)}${x.s ? `<small>${h(x.s)}</small>` : ""}</div><div class="r">${x.r}${x.rs ? `<small>${x.rs}</small>` : ""}</div></div>`).join("") || `<div class="rw"><div class="hint">Nothing to show.</div></div>`;
+  const avIni = (n) => String(n).replace(/[^A-Za-z0-9 ]/g, " ").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
+  const avHue = (n) => { let x = 0; for (const c of String(n)) x = (x * 31 + c.charCodeAt(0)) % 360; return x; };
+  const rowsHtml = (a) => a.map((x) => `<div class="rw${x.id ? " tap" : ""}" ${x.id ? `data-led="${h(x.id)}"` : ""}><div class="${x.av ? "hasav" : ""}">${x.av ? `<span class="av" style="--h:${avHue(x.av)}">${h(avIni(x.av))}</span>` : ""}<span class="lt">${x.raw ? x.l : h(x.l)}${x.s ? `<small>${h(x.s)}</small>` : ""}</span></div><div class="r">${x.r}${x.rs ? `<small>${x.rs}</small>` : ""}</div></div>`).join("") || `<div class="rw"><div class="hint">Nothing to show.</div></div>`;
 
   /* ---- small drawing helpers for the rich Overview ---- */
   const ICON = { up: "M3 17l6-6 4 4 8-8M15 7h6v6", down: "M3 7l6 6 4-4 8 8M15 17h6v-6", clock: "M12 7v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z", wallet: "M3 7h15a3 3 0 013 3v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7zm0 0l12-3v3M16 14h2", bank: "M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18" };
@@ -392,6 +394,7 @@
     if (addonOn("tds")) { const tb = R.tdsBalances(D.ledgers); if (tb.payable > 0) go("contractors", `${lakh(tb.payable)} TDS to deposit`, "Next deposit date: " + dLong(R.tdsDue(t).deposit.due)); }
     return `<div class="card attn"><div class="ageh"><b>Needs your attention</b></div>${items.length ? items.join("") : '<div class="rw"><div class="cr-c">All clear. Nothing needs attention right now.</div></div>'}</div>`;
   }
+  const greeting = (dt) => { const hr = new Date().getHours(), g = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening", co = (document.querySelector("#company") || {}).value || "", nm = String(S.user || "").split(/[ @]/)[0]; return `<div class="greet"><div><h2>${g}${nm ? ", " + h(nm.charAt(0).toUpperCase() + nm.slice(1)) : ""}</h2><p>Here is what is happening${co ? " in " + h(co) : ""} today, ${h(dt)}.</p></div></div><div class="hub" id="hub"></div>`; };
   const quickBar = () => `<div class="range quick"><button data-v-go="entry" class="on">New entry</button>${addonOn("bank") ? '<button data-v-go="bank">Bank Match</button>' : ""}<button data-v-go="daybook">Day Book</button><button data-v-go="reports">Reports</button></div>`;
   function monthCompareCard() {
     const cp = R.compare(R.monthly(D.ledgers, D.vouchers, D.fy), today()), L = [["sales", "Sales", 1], ["receipts", "Receipts", 1], ["payments", "Paid out", 0]];
@@ -410,7 +413,7 @@
     const row = (l, v, c) => `<div class="hrow"><span>${l}</span><b class="${c || ""}">${v}</b></div>`;
     const sideBtns = `<div class="seg2"><button data-rage="recv" class="${side === "recv" ? "on" : ""}">Owed to you</button><button data-rage="pay" class="${side === "pay" ? "on" : ""}">You owe</button></div>`;
     const AGN = ["0–30 days", "31–60 days", "61–90 days", "90+ days"];
-    return `${stamp()}${setupBanner()}${quickBar()}${attention(t)}<div class="ovgrid"><div class="ovl">
+    return `${stamp()}${setupBanner()}${greeting(dt)}${attention(t)}<div class="ovgrid"><div class="ovl">
     <div class="hero"><div class="hd">${h(dt)}</div><small>Owed to you</small><div class="big-n">${money(o.owed)}</div>
       <div class="dim" style="margin:0 0 10px">${o.nRecv} ${o.nRecv === 1 ? "party owes" : "parties owe"} you. That is ${lakh(diff)} ${diff >= 0 ? "more" : "less"} than you owe.</div>
       ${row("You owe", money(o.owe), "dr-c")}${row("Cash and bank", money(o.cash) + (o.cash < 0 ? " (overdrawn)" : ""), o.cash < 0 ? "dr-c" : "")}${row("Sales today", money(salesToday), "cr-c")}${row("Receipts today", money(o.recToday), "cr-c")}${row("Paid today", money(o.payToday))}</div></div><div class="ovr">
@@ -422,8 +425,8 @@
     </div>
     <div class="card agecard" style="padding:14px 16px"><div class="ageh"><b>Ageing of bills</b>${sideBtns}</div>
       <div class="agebody">${donut(ag.buckets, ag.total, lakh(ag.total))}<div class="agel">${ag.buckets.map((b, i) => `<div><span class="lg" style="background:${AGC[i]}"></span>${AGN[i]}<b>${lakh(b)}</b></div>`).join("")}</div></div></div></div></div>
-    <div class="ovlists"><div><h3>Who owes you most</h3><div class="card">${rowsHtml(o.topRecv.map((x, i) => ({ l: `${i + 1}. ${x.name}`, r: money(x.amt), id: x.name })))}</div>
-</div><div><h3>You owe most</h3><div class="card">${rowsHtml(o.topPay.map((x, i) => ({ l: `${i + 1}. ${x.name}`, r: money(x.amt), id: x.name })))}</div></div>
+    <div class="ovlists"><div><h3>Who owes you most</h3><div class="card">${rowsHtml(o.topRecv.map((x) => ({ l: x.name, av: x.name, r: money(x.amt), id: x.name })))}</div>
+</div><div><h3>You owe most</h3><div class="card">${rowsHtml(o.topPay.map((x) => ({ l: x.name, av: x.name, r: money(x.amt), id: x.name })))}</div></div>
     <div><h3>Cash and bank ledgers</h3><div class="card">${rowsHtml(o.cashLedgers.map((x) => ({ l: x.name, r: money(x.amt), rs: x.amt < 0 ? "overdraft" : "", id: x.name })))}</div></div>${monthCompareCard()}${latestCard()}</div>`;
   }
 
@@ -1141,4 +1144,155 @@
     b.onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; ls.set("adm_theme", t); paint(); };
     paint();
   })();
+})();
+
+/* ---- pickers: replaces the plain browser select and datalist with searchable menus (phone: bottom sheet) ---- */
+(() => {
+  const CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const phone = () => window.matchMedia("(max-width:700px)").matches;
+  let open = null; // { close }
+  const closeMenu = () => { if (open) { const o = open; open = null; o.close(); } };
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) { e.preventDefault(); closeMenu(); } }, true);
+  window.addEventListener("resize", closeMenu);
+
+  function hl(text, q) {
+    const t = esc(text); if (!q) return t;
+    const i = text.toLowerCase().indexOf(q.toLowerCase()); if (i < 0) return t;
+    return esc(text.slice(0, i)) + "<mark>" + esc(text.slice(i, i + q.length)) + "</mark>" + esc(text.slice(i + q.length));
+  }
+
+  // anchor: element to place the menu under. items: [{value,label,sub,disabled}]. onPick(item). opts: {title, search, current, sheet}
+  function menu(anchor, items, onPick, opts) {
+    closeMenu();
+    const sheet = opts.sheet !== false && phone();
+    const wrap = document.createElement("div");
+    let back = null;
+    if (sheet) { back = document.createElement("div"); back.className = "ddback"; back.onclick = closeMenu; document.body.appendChild(back); }
+    wrap.className = "ddm" + (sheet ? " sheet" : "");
+    wrap.innerHTML = `<div class="ddh">${esc(opts.title || "Choose")}</div>${opts.search ? '<div class="dds"><input type="search" placeholder="Search" autocomplete="off" autocapitalize="off"></div>' : ""}<ul role="listbox"></ul>`;
+    document.body.appendChild(wrap);
+    const ul = wrap.querySelector("ul"), inp = wrap.querySelector("input");
+    let shown = [], hi = 0, q = "";
+    const draw = () => {
+      shown = items.filter((it) => !q || (it.label + " " + (it.sub || "")).toLowerCase().includes(q.toLowerCase())).slice(0, 200);
+      if (hi >= shown.length) hi = Math.max(0, shown.length - 1);
+      ul.innerHTML = shown.length ? shown.map((it, i) => `<li role="option" data-i="${i}" class="${i === hi ? "hi" : ""}" aria-selected="${it.value === opts.current}"><span class="t">${hl(it.label, q)}${it.sub ? `<small>${esc(it.sub)}</small>` : ""}</span></li>`).join("") : '<li class="ddn" style="cursor:default">Nothing matches</li>';
+    };
+    const pick = (i) => { const it = shown[i]; if (!it || it.disabled) return; closeMenu(); onPick(it); };
+    ul.addEventListener("mousedown", (e) => e.preventDefault());
+    ul.addEventListener("click", (e) => { const li = e.target.closest("li[data-i]"); if (li) pick(+li.dataset.i); });
+    ul.addEventListener("mousemove", (e) => { const li = e.target.closest("li[data-i]"); if (li && +li.dataset.i !== hi) { hi = +li.dataset.i; ul.querySelectorAll("li").forEach((x, i) => x.classList.toggle("hi", i === hi)); } });
+    const move = (d) => { hi = Math.max(0, Math.min(shown.length - 1, hi + d)); ul.querySelectorAll("li").forEach((x, i) => x.classList.toggle("hi", i === hi)); const el = ul.querySelector("li.hi"); if (el) el.scrollIntoView({ block: "nearest" }); };
+    const key = (e) => {
+      if (e.key === "ArrowDown") { e.preventDefault(); move(1); } else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
+      else if (e.key === "Enter") { e.preventDefault(); pick(hi); }
+      else if (e.key === "Tab") closeMenu();
+    };
+    if (inp) { inp.addEventListener("input", () => { q = inp.value.trim(); hi = 0; draw(); }); inp.addEventListener("keydown", key); }
+    draw();
+    const sel = items.findIndex((it) => it.value === opts.current); if (sel >= 0) { hi = sel; draw(); }
+    if (!sheet) {
+      const r = anchor.getBoundingClientRect(), vh = window.innerHeight;
+      wrap.style.left = Math.max(8, Math.min(r.left, window.innerWidth - Math.max(r.width, 240) - 8)) + "px";
+      wrap.style.minWidth = Math.max(r.width, 200) + "px"; wrap.style.maxWidth = Math.min(520, window.innerWidth - 16) + "px";
+      const room = vh - r.bottom - 12;
+      if (room < 220 && r.top > room) { wrap.style.bottom = (vh - r.top + 6) + "px"; wrap.style.maxHeight = Math.min(360, r.top - 16) + "px"; }
+      else { wrap.style.top = (r.bottom + 6) + "px"; wrap.style.maxHeight = Math.min(360, Math.max(160, room)) + "px"; }
+    }
+    const sc = ul.querySelector("li.hi"); if (sc) sc.scrollIntoView({ block: "center" });
+    if (inp && !phone()) inp.focus();
+    const outside = (e) => { if (!wrap.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
+    setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
+    open = { close() { document.removeEventListener("pointerdown", outside, true); wrap.remove(); if (back) back.remove(); } };
+    return { key, wrap };
+  }
+
+  // ---- select -> picker button
+  function enhanceSelect(s) {
+    if (s.dataset.dd) return; s.dataset.dd = "1"; s.classList.add("dd-native");
+    const b = document.createElement("button"); b.type = "button"; b.className = "dd" + (s.closest("#v-team .r, .seg2, .range, .row2 .r") ? " sm" : "");
+    b.setAttribute("aria-haspopup", "listbox"); b.setAttribute("aria-expanded", "false");
+    s.after(b);
+    const label = () => { const o = s.options[s.selectedIndex]; const t = o ? o.textContent.trim() : ""; const html = `<span>${esc(t) || '<i style="opacity:.55;font-style:normal">Choose</i>'}</span>${CHEV}`; if (b._h !== html) { b.innerHTML = html; b._h = html; } b.disabled = s.disabled; };
+    b._sync = label; label();
+    const show = () => {
+      if (s.disabled) return;
+      const lab = s.closest("label"); const title = lab ? (lab.firstChild && lab.firstChild.textContent.trim()) || "Choose" : "Choose";
+      const items = [...s.options].map((o) => ({ value: o.value, label: o.textContent.trim(), disabled: o.disabled }));
+      b.setAttribute("aria-expanded", "true");
+      const m = menu(b, items, (it) => { s.value = it.value; s.dispatchEvent(new Event("input", { bubbles: true })); s.dispatchEvent(new Event("change", { bubbles: true })); label(); b.focus(); }, { title, search: items.length > 7, current: s.value });
+      const prev = open.close; open.close = () => { prev(); b.setAttribute("aria-expanded", "false"); };
+      if (!items.length) closeMenu();
+      b._k = m.key;
+    };
+    b.addEventListener("click", () => { if (b.getAttribute("aria-expanded") === "true") closeMenu(); else show(); });
+    b.addEventListener("keydown", (e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (b.getAttribute("aria-expanded") !== "true") show(); } else if (b.getAttribute("aria-expanded") === "true" && b._k && ["Enter", "Tab"].includes(e.key)) b._k(e); });
+    s.addEventListener("change", label);
+  }
+
+  // ---- input[list] -> suggestion popover (the datalist stays as the data source)
+  function enhanceList(i) {
+    if (i.dataset.dl) return; const id = i.getAttribute("list"); if (!id) return;
+    i.dataset.dl = id; i.removeAttribute("list"); i.setAttribute("autocomplete", "off");
+    let m = null;
+    const opts = () => { const d = document.getElementById(id); return d ? [...d.options].map((o) => ({ value: o.value, label: o.value })) : []; };
+    const refresh = () => {
+      const q = i.value.trim().toLowerCase(), all = opts();
+      const items = (q ? all.filter((x) => x.label.toLowerCase().includes(q)) : all).slice(0, 40);
+      if (!items.length || (items.length === 1 && items[0].label === i.value)) { closeMenu(); m = null; return; }
+      const cur = open; m = menu(i, items, (it) => { i.value = it.value; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new Event("change", { bubbles: true })); }, { title: "Suggestions", search: false, current: i.value, sheet: false });
+      void cur;
+    };
+    i.addEventListener("focus", refresh); i.addEventListener("input", refresh);
+    i.addEventListener("keydown", (e) => { if (open && m && ["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) { m.key(e); } else if (e.key === "Escape") closeMenu(); });
+    i.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== i) closeMenu(); }, 150));
+  }
+
+  // ---- file inputs accept drag and drop
+  function enhanceFile(f) {
+    if (f.dataset.dz) return; f.dataset.dz = "1";
+    ["dragenter", "dragover"].forEach((ev) => f.addEventListener(ev, () => f.classList.add("drag")));
+    ["dragleave", "drop"].forEach((ev) => f.addEventListener(ev, () => f.classList.remove("drag")));
+  }
+
+  let queued = false;
+  const pass = () => {
+    queued = false;
+    document.querySelectorAll("select:not([data-dd])").forEach(enhanceSelect);
+    document.querySelectorAll("select[data-dd]").forEach((s) => { const b = s.nextElementSibling; if (b && b._sync) b._sync(); });
+    document.querySelectorAll("input[list]:not([data-dl])").forEach(enhanceList);
+    document.querySelectorAll('input[type=file]:not([data-dz])').forEach(enhanceFile);
+  };
+  new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(pass); } }).observe(document.documentElement, { childList: true, subtree: true });
+  pass();
+})();
+
+/* ---- Overview quick-launch hub (built from the visible navigation, so it follows roles and add-ons) ---- */
+(() => {
+  const CAT = { entry: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
+  const TONE = { Money: "t1", Insights: "t2", Setup: "t3" };
+  const SV = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const FB = { rules: SV('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'), setup: SV('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3h0a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5h0a1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8v0a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>') };
+  let cat = "All", q = "";
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  function build() {
+    const hub = document.getElementById("hub"); if (!hub || hub.dataset.on === "1" && hub.childElementCount) return fill(hub);
+    fill(hub);
+  }
+  function fill(hub) {
+    const btns = [...document.querySelectorAll("#tabs button[data-v]")].filter((b) => !b.hidden && b.dataset.v !== "overview");
+    const tiles = btns.map((b) => ({ v: b.dataset.v, name: b.textContent.replace(/\d+$/, "").trim(), svg: (b.querySelector("svg") || { outerHTML: FB[b.dataset.v] || FB.setup }).outerHTML, cat: CAT[b.dataset.v] || "Setup" }));
+    const cats = ["All", ...new Set(tiles.map((t) => t.cat))];
+    const shown = tiles.filter((t) => (cat === "All" || t.cat === cat) && (!q || t.name.toLowerCase().includes(q.toLowerCase())));
+    hub.dataset.on = "1";
+    const keep = hub.querySelector("input"), had = keep && document.activeElement === keep;
+    hub.innerHTML = `<div class="hubh"><div><b>Quick launch</b><small>${tiles.length} screens, one tap away</small></div><div class="hubs"><input type="search" placeholder="Search screens" value="${esc(q)}" autocomplete="off"></div></div>
+      <div class="hubc">${cats.map((c) => `<button type="button" data-hc="${esc(c)}" class="${c === cat ? "on" : ""}">${esc(c)}</button>`).join("")}</div>
+      <div class="hubg">${shown.map((t) => `<button type="button" class="hubt ${TONE[t.cat] || "t3"}" data-v-go="${esc(t.v)}"><span class="hi">${t.svg}</span><span>${esc(t.name)}</span></button>`).join("") || '<div class="dim" style="grid-column:1/-1;padding:10px">No screen matches.</div>'}</div>`;
+    if (had) { const i = hub.querySelector("input"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+  }
+  document.addEventListener("click", (e) => { const c = e.target.closest("#hub [data-hc]"); if (c) { cat = c.dataset.hc; fill(document.getElementById("hub")); } });
+  document.addEventListener("input", (e) => { if (e.target.matches("#hub input")) { q = e.target.value; fill(document.getElementById("hub")); } });
+  new MutationObserver(() => { const hub = document.getElementById("hub"); if (hub && !hub.dataset.on) build(); }).observe(document.documentElement, { childList: true, subtree: true });
 })();
