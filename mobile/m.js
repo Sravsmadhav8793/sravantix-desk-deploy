@@ -226,7 +226,7 @@
       if (!block) {
         const date = p.vouchers[0].date;
         let tv = [], checkFailed = false; try { tv = C.parseVouchers(await api(C.vouchersReq(S.company, dayShift(date, -7), dayShift(date, 7)))); } catch (err) { warn = "Could not check Tally for duplicates (" + err.message + "). Make sure this is not already booked."; checkFailed = true; }
-        const fy = /(\d{4})-(\d{2})\b/.exec(S.company || ""); let outFy = false;   // company names like "Mighty Homes 2025-26"
+        const fy = /(\d{4})-(\d{2})\b/.exec(S.company || ""); let outFy = false;   // company names like "Acme Traders 2025-26"
         if (fy && +fy[2] === (+fy[1] + 1) % 100) { const y = +fy[1]; outFy = date < y + "-04-01" || date > (y + 1) + "-03-31"; if (outFy) warn = (warn ? warn + " " : "") + "The date " + date + " is outside FY " + fy[1] + "-" + fy[2] + " of this company. Tally may file it in another year's books."; }
         if (p.invoice) { const d = window.Entries.invoiceDup(p.vouchers[0], p.party, p.amt, tv); if (d && d.level === "block") block = "Already booked: " + d.note + "."; else if (d) warn = "Possible duplicate: " + d.note + "."; p.dupMaybe = !!d && d.level === "warn"; }
         else {
