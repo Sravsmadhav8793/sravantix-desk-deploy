@@ -172,3 +172,4 @@ body[data-view=entry] main{max-width:560px}
 .cn-num,.cn-tick{flex:none;width:26px;height:26px;border-radius:99px;display:grid;place-items:center;font-size:13px}.cn-num{background:var(--accsoft);color:var(--acc)}.cn-tick{background:var(--ok);color:#fff}
 .cn-body{padding:0 16px 16px 54px}.cn-file{display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:10px}
 .cn-live{margin-top:10px;font-size:13px;color:var(--mute)}.cn-live.ok{color:var(--ok);font-weight:600}.cn-body select{margin-top:4px}
+.cn-pair{display:flex;gap:8px}.cn-pair input{max-width:200px;letter-spacing:.12em;text-transform:uppercase}

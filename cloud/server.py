@@ -176,7 +176,7 @@ STATIC = {
     "/core.js": ("core.js", "application/javascript; charset=utf-8"), "/xlsx.js": ("lib/xlsx.full.min.js", "application/javascript; charset=utf-8"),
     "/icon.png": ("icons/icon128.png", "image/png"), "/favicon.ico": ("icons/icon128.png", "image/png"),
 }
-FAILS = {}; FL = threading.Lock()
+FAILS = {}; FL = threading.Lock(); PAIR = {}
 
 class H(http.server.BaseHTTPRequestHandler):
     server_version = "ADCloud"
@@ -297,6 +297,28 @@ class H(http.server.BaseHTTPRequestHandler):
             except Exception: return self._send(400, b"bad")
             if w: w["res"] = j; w["ev"].set()
             return self._json({"ok": True})
+        if path == "/agent/pair/start":   # the connector shows a short code; the owner types it on the website to approve this PC
+            with FL:
+                n, t0 = FAILS.get(("pair", ip), (0, 0))
+                if time.time() - t0 > 600: n = 0
+                if n >= 10: return self._send(429, b"Too many tries. Wait 10 minutes.")
+                FAILS[("pair", ip)] = (n + 1, time.time() if n == 0 else t0)
+                now = time.time()
+                for k in [k for k, v in PAIR.items() if v["exp"] < now]: PAIR.pop(k, None)
+                if len(PAIR) > 200: return self._send(429, b"Busy. Try again in a few minutes.")
+                al = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; code = "".join(secrets.choice(al) for _ in range(8)); code = code[:4] + "-" + code[4:]
+                sec = secrets.token_urlsafe(24); PAIR[code] = {"sh": hashlib.sha256(sec.encode()).hexdigest(), "exp": now + 600, "user": None}
+            return self._json({"code": code, "secret": sec, "expires": 600})
+        if path == "/agent/pair/poll":
+            b = self._jin() or {}; sh = hashlib.sha256(str(b.get("secret", "")).encode()).hexdigest(); now = time.time()
+            with FL:
+                hit = next(((k, v) for k, v in PAIR.items() if hmac.compare_digest(v["sh"], sh)), None)
+                if not hit or hit[1]["exp"] < now:
+                    if hit: PAIR.pop(hit[0], None)
+                    return self._send(410, b"This code expired. Start again.")
+                if not hit[1]["user"]: return self._json({"pending": True})
+                PAIR.pop(hit[0], None)
+            return self._json({"key": AGENT_KEY, "user": hit[1]["user"]})
         if path == "/agent/enroll":   # PC connector asks for its key by signing in as the OWNER (the key itself is never typed or pasted)
             b = self._jin() or {}; name = str(b.get("user", "")).strip(); pw = str(b.get("password", ""))
             key = (name.lower(), ip)
@@ -305,11 +327,13 @@ class H(http.server.BaseHTTPRequestHandler):
                 if time.time() - t0 > 300: n = 0
                 if time.time() - t2 > 300: n2 = 0
                 if n >= 5 or n2 >= 25: return self._send(429, b"Too many tries. Wait 5 minutes.")
-            r = q("SELECT id,name,role,salt,hash,active FROM users WHERE name=?", (name,), one=True)
+            r = q("SELECT id,name,role,salt,hash,active FROM users WHERE name=? OR (email IS NOT NULL AND lower(email)=?)", (name, name.lower()), one=True)
             ok = bool(r and r[5] and r[2] == "owner" and hmac.compare_digest(hash_pw(pw, r[3]), r[4])) if r else (hash_pw(pw, "00" * 16) and False)
             if not ok:
                 with FL: FAILS[key] = (n + 1, time.time()); FAILS[("*", ip)] = (n2 + 1, time.time())
                 audit(name or "?", "", ip, "connector enroll failed"); return self._send(401, b"Wrong owner user or password.")
+            if OTP_ON:
+                return self._send(403, b"Phone codes are on, so a password alone is not enough here. Use Continue in browser.")
             with FL: FAILS.pop(key, None)
             audit(r[1], r[2], ip, "connector enrolled"); return self._json({"key": AGENT_KEY})
         if path == "/api/login/google":
@@ -360,6 +384,18 @@ class H(http.server.BaseHTTPRequestHandler):
             return self._otp(path, me, ip)
         me = self.user()
         if not me: return self._send(401, b"Please sign in.")
+        if path == "/api/pair/approve":
+            if me["role"] != "owner": return self._send(403, b"Owner only.")
+            code = re.sub(r"[^A-Z0-9]", "", str((self._jin() or {}).get("code", "")).upper()); code = code[:4] + "-" + code[4:]
+            with FL:
+                n, t0 = FAILS.get(("approve", ip), (0, 0))
+                if time.time() - t0 > 300: n = 0
+                if n >= 10: return self._send(429, b"Too many tries. Wait 5 minutes.")
+                v = PAIR.get(code)
+                if not v or v["exp"] < time.time() or v["user"]:
+                    FAILS[("approve", ip)] = (n + 1, time.time()); return self._send(404, b"That code is not valid, or it has expired. Check the code shown in the connector window.")
+                v["user"] = me["name"]
+            audit(me["name"], me["role"], ip, "connector approved", code[:4] + "-****"); return self._json({"ok": True})
         if path == "/api/logout":
             q("DELETE FROM sessions WHERE th=?", (hashlib.sha256(self.headers.get("X-PIN", "").encode()).hexdigest(),)); return self._json({"ok": True})
         if path == "/api/password":

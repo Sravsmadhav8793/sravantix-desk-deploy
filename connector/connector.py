@@ -114,12 +114,34 @@ def ago(t):
     return "just now" if s < 5 else "%d sec ago" % s if s < 90 else "%d min ago" % (s // 60) if s < 5400 else "%d hours ago" % (s // 3600)
 
 # ---------- the window ----------
+class PEntry(tk.Frame):
+    """A bordered entry with grey placeholder text and, for passwords, a Show/Hide switch."""
+    def __init__(self, parent, placeholder, secret=False, value=""):
+        super().__init__(parent, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        self.ph, self.secret, self.vis, self.ph_on = placeholder, secret, False, False
+        self.e = tk.Entry(self, font=(F, 12), relief="flat", bg=CARD, fg=TXT, insertbackground=TXT, highlightthickness=0); self.e.pack(side="left", fill="x", expand=True, ipady=9, padx=(8, 0))
+        if secret:
+            self.t = tk.Label(self, text="Show", bg=CARD, fg=DIM, font=(F, 9), cursor="hand2", padx=12); self.t.pack(side="right"); self.t.bind("<Button-1>", self.toggle)
+        self.e.bind("<FocusIn>", self.fin); self.e.bind("<FocusOut>", self.fout)
+        if value: self.e.insert(0, value); self.e.configure(show=self.mask())
+        else: self.fout()
+    def mask(self): return "" if (not self.secret or self.vis) else "•"
+    def fin(self, _=None):
+        if self.ph_on: self.e.delete(0, "end"); self.ph_on = False; self.e.configure(fg=TXT, show=self.mask())
+    def fout(self, _=None):
+        if not self.e.get() and not self.ph_on: self.e.configure(show=""); self.e.insert(0, self.ph); self.e.configure(fg=DIM); self.ph_on = True
+    def get(self): return "" if self.ph_on else self.e.get()
+    def toggle(self, _=None):
+        self.vis = not self.vis; self.t.configure(text="Hide" if self.vis else "Show")
+        if not self.ph_on: self.e.configure(show=self.mask())
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Sravantix Connector"); self.geometry("1100x700"); self.minsize(900, 600); self.configure(bg=BG)
         self.page = None; self.sig = None
-        side = tk.Frame(self, bg=BG, width=260, highlightbackground=LINE, highlightthickness=1); side.pack(side="left", fill="y"); side.pack_propagate(False)
+        side = self.side = tk.Frame(self, bg=BG, width=260, highlightbackground=LINE, highlightthickness=1); side.pack(side="left", fill="y"); side.pack_propagate(False)
         logo = tk.Frame(side, bg=BG); logo.pack(pady=(22, 0))
         cv = tk.Canvas(logo, width=40, height=40, bg=BG, highlightthickness=0); cv.pack(side="left")
         cv.create_rectangle(2, 2, 38, 38, fill=BLUE, outline=""); cv.create_text(20, 20, text="S", fill="white", font=(F, 20, "bold"))
@@ -150,7 +172,9 @@ class App(tk.Tk):
 
     def show(self, page):
         if page != "signin" and not C.get("key"): page = "signin"
-        self.page = page; self.sig = None; self.clear()
+        self.page = page; self.sig = None; self.clear(); self.pair_id = None
+        if page == "signin": self.side.pack_forget()
+        elif not self.side.winfo_manager(): self.side.pack(side="left", fill="y", before=self.main)
         for k, b in self.nav.items(): b.configure(bg=SEL if k == page else BG)
         self.who.configure(text=C.get("user", "") if C.get("key") else "Not signed in")
         self.out.pack(fill="x", padx=8) if C.get("key") else self.out.pack_forget()
@@ -159,26 +183,93 @@ class App(tk.Tk):
 
     # ----- sign-in -----
     def build_signin(self):
-        box = tk.Frame(self.main, bg=BG); box.place(relx=0.5, rely=0.42, anchor="center")
-        tk.Label(box, text="Connect this PC", bg=BG, fg=TXT, font=(F, 22, "bold")).pack()
-        tk.Label(box, text="Sign in with the same owner login you use on your Sravantix Desk website.\nYour password is used once and is not saved on this PC.", bg=BG, fg=DIM, font=(F, 10), justify="center").pack(pady=(4, 16))
-        self.f_url = self.entry(box, C.get("url") or "https://desk.sravantix.com"); self.f_user = self.entry(box, C.get("user") or "owner"); self.f_pw = self.entry(box, "", show="•")
-        for label, w in (("Server address", self.f_url), ("Owner user name", self.f_user), ("Password", self.f_pw)):
-            tk.Label(box, text=label, bg=BG, fg=TXT, font=(F, 10), anchor="w").pack(fill="x"); w.pack(fill="x", ipady=6, pady=(2, 10))
-        self.f_pw.bind("<Return>", lambda e: self.do_signin())
-        self.msg = tk.Label(box, text="", bg=BG, fg=RED, font=(F, 10), wraplength=380, justify="left"); self.msg.pack(fill="x")
-        self.button(box, "Sign in", self.do_signin, True).pack(pady=8); self.f_pw.focus_set()
+        wrap = tk.Frame(self.main, bg="#f6f7fb"); wrap.pack(fill="both", expand=True)
+        self.sc = tk.Frame(wrap, bg=CARD, highlightbackground=LINE, highlightthickness=1); self.sc.place(relx=0.5, rely=0.5, anchor="center", width=520)
+        self.server = C.get("url") or "https://desk.sravantix.com"; self.signin_form()
+
+    def sc_clear(self):
+        for w in self.sc.winfo_children(): w.destroy()
+
+    def brand(self, parent):
+        logo = tk.Frame(parent, bg=CARD); logo.pack(pady=(34, 8))
+        cv = tk.Canvas(logo, width=36, height=36, bg=CARD, highlightthickness=0); cv.pack(side="left")
+        cv.create_rectangle(2, 2, 34, 34, fill=BLUE, outline=""); cv.create_text(18, 18, text="S", fill="white", font=(F, 18, "bold"))
+        tk.Label(logo, text="Sravantix Desk", bg=CARD, fg=TXT, font=(F, 14, "bold")).pack(side="left", padx=8)
+
+    def signin_form(self):
+        self.sc_clear(); self.pair_id = None; box = tk.Frame(self.sc, bg=CARD); box.pack(fill="x", padx=44, pady=(0, 30))
+        self.brand(box)
+        tk.Label(box, text="Log In", bg=CARD, fg=TXT, font=(F, 24)).pack(pady=(6, 2))
+        tk.Label(box, text="Log in to connect TallyPrime to your Sravantix Desk", bg=CARD, fg=TXT, font=(F, 10)).pack(pady=(0, 18))
+        self.f_user = PEntry(box, "User name or e-mail", value=C.get("user") or ""); self.f_user.pack(fill="x", pady=(0, 10))
+        self.f_pw = PEntry(box, "Password", secret=True); self.f_pw.pack(fill="x", pady=(0, 12))
+        self.f_pw.e.bind("<Return>", lambda e: self.do_signin()); self.f_user.e.bind("<Return>", lambda e: self.f_pw.e.focus_set())
+        self.msg = tk.Label(box, text="", bg=CARD, fg=RED, font=(F, 10), wraplength=420, justify="left", anchor="w"); self.msg.pack(fill="x")
+        login = tk.Label(box, text="Login", bg=BLUE, fg="white", font=(F, 12), pady=11, cursor="hand2"); login.pack(fill="x", pady=(2, 0)); login.bind("<Button-1>", lambda e: self.do_signin())
+        orr = tk.Frame(box, bg=CARD); orr.pack(fill="x", pady=16)
+        tk.Frame(orr, bg=LINE, height=1).pack(side="left", fill="x", expand=True, pady=8); tk.Label(orr, text="  OR  ", bg=CARD, fg=TXT, font=(F, 9)).pack(side="left"); tk.Frame(orr, bg=LINE, height=1).pack(side="left", fill="x", expand=True, pady=8)
+        g = tk.Label(box, text="Continue with Google", bg=CARD, fg=TXT, font=(F, 12), pady=10, cursor="hand2", highlightbackground="#d1d5db", highlightthickness=1); g.pack(fill="x"); g.bind("<Button-1>", lambda e: self.start_pair())
+        tk.Label(box, text="Opens your browser. Sign in there (Google works), then type the short code shown here.", bg=CARD, fg=DIM, font=(F, 9), wraplength=420, justify="center").pack(pady=(6, 0))
+        self.srv_lbl = tk.Label(box, text="Server: %s   (change)" % self.server, bg=CARD, fg=DIM, font=(F, 9), cursor="hand2"); self.srv_lbl.pack(pady=(16, 0)); self.srv_lbl.bind("<Button-1>", lambda e: self.change_server())
+        (self.f_pw.e.focus_set() if self.f_user.get() else self.sc.focus_set())
+
+    def change_server(self):
+        from tkinter import simpledialog
+        v = simpledialog.askstring("Server address", "Your Sravantix Desk website address:", initialvalue=self.server, parent=self)
+        if v:
+            v = v.strip().rstrip("/"); self.server = v if v.startswith("http") else "https://" + v; self.srv_lbl.configure(text="Server: %s   (change)" % self.server)
 
     def do_signin(self):
-        url = self.f_url.get().strip().rstrip("/") or "https://desk.sravantix.com"
-        if not url.startswith("http"): url = "https://" + url
-        user, pw = self.f_user.get().strip() or "owner", self.f_pw.get()
+        url = self.server.rstrip("/")
+        user, pw = self.f_user.get().strip(), self.f_pw.get()
+        if not user or not pw: self.msg.configure(text="Enter your user name (or e-mail) and password.", fg=RED); return
         self.msg.configure(text="Signing in…", fg=DIM)
         def work():
             try: key = enroll(url, user, pw); UIQ.put(lambda: self.signed_in(url, user, key))
-            except urllib.error.HTTPError as e: UIQ.put(lambda: self.msg.configure(text="Not accepted: " + e.read().decode(errors="replace")[:140], fg=RED))
-            except Exception as e: UIQ.put(lambda: self.msg.configure(text="Could not reach %s (%s). Check the address and the internet." % (url, e), fg=RED))
+            except urllib.error.HTTPError as e: t = "Not accepted: " + e.read().decode(errors="replace")[:160]; UIQ.put(lambda: self.msg.configure(text=t, fg=RED))
+            except Exception as e: t = "Could not reach %s (%s). Check the address and the internet." % (url, e); UIQ.put(lambda: self.msg.configure(text=t, fg=RED))
         threading.Thread(target=work, daemon=True).start()
+
+    # ----- "Continue with Google": the website signs the owner in, the owner types the code shown here -----
+    def start_pair(self):
+        url = self.server.rstrip("/"); me = self.pair_id = object(); self.msg.configure(text="Starting…", fg=DIM)
+        def api(path, body):
+            return json.loads(urllib.request.urlopen(urllib.request.Request(url + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST"), timeout=20).read().decode())
+        def work():
+            try: j = api("/agent/pair/start", {})
+            except urllib.error.HTTPError as e: t = e.read().decode(errors="replace")[:160]; UIQ.put(lambda: self.msg.configure(text=t, fg=RED)); return
+            except Exception as e: t = "Could not reach %s (%s)." % (url, e); UIQ.put(lambda: self.msg.configure(text=t, fg=RED)); return
+            UIQ.put(lambda: self.show_pair(url, j["code"]))
+            end = time.time() + j["expires"]
+            while time.time() < end and self.pair_id is me:
+                time.sleep(2)
+                try: r = api("/agent/pair/poll", {"secret": j["secret"]})
+                except urllib.error.HTTPError as e:
+                    if e.code == 410: break
+                    continue
+                except Exception: continue
+                if r.get("key"): UIQ.put(lambda: self.signed_in(url, r.get("user") or "owner", r["key"])); return
+            if self.pair_id is me: UIQ.put(lambda: self.pair_expired())
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_pair(self, url, code):
+        self.sc_clear(); box = tk.Frame(self.sc, bg=CARD); box.pack(fill="x", padx=44, pady=(0, 30)); self.brand(box)
+        tk.Label(box, text="Approve this PC", bg=CARD, fg=TXT, font=(F, 22)).pack(pady=(6, 6))
+        tk.Label(box, text="Your browser has opened. Sign in on the website, open the Connect tab, and type this code:", bg=CARD, fg=TXT, font=(F, 10), wraplength=420, justify="center").pack()
+        tk.Label(box, text=code, bg="#f3f4f6", fg=TXT, font=("Consolas", 30, "bold"), pady=14).pack(fill="x", pady=16)
+        tk.Label(box, text="Waiting for approval…  This code works for 10 minutes.", bg=CARD, fg=DIM, font=(F, 10)).pack()
+        row = tk.Frame(box, bg=CARD); row.pack(pady=(16, 0))
+        a = tk.Label(row, text="Open the website again", bg=CARD, fg=BLUE, font=(F, 10), cursor="hand2"); a.pack(side="left", padx=12); a.bind("<Button-1>", lambda e: self.open_site(url))
+        c = tk.Label(row, text="Cancel", bg=CARD, fg=BLUE, font=(F, 10), cursor="hand2"); c.pack(side="left", padx=12); c.bind("<Button-1>", lambda e: self.signin_form())
+        self.pair_code = code; self.open_site(url)
+
+    def open_site(self, url):
+        try:
+            import webbrowser; webbrowser.open(url + "/?connect=1")
+        except Exception: pass
+
+    def pair_expired(self):
+        self.signin_form(); self.msg.configure(text="That code expired. Try again.", fg=RED)
 
     def signed_in(self, url, user, key):
         C.update(url=url, user=user, key=key); save(C); start_link(); self.show("status")

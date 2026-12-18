@@ -91,6 +91,7 @@
     if (S.cloud) { try { const j = await r.json(); S.role = j.role; S.user = j.user; setPill(!!j.pc); } catch {} }
     $("#gate").hidden = true; $("#app").hidden = false; $("#tabs").hidden = false;
     $("#dry").checked = S.dry; applyRole();
+    if (S.cloud && S.role === "owner" && /[?&]connect=1/.test(location.search)) { history.replaceState(null, "", location.pathname); CN.open = 2; showView("connect"); }
     try {
       const comps = C.parseNamed(await api(C.companiesReq()), "COMPANY").map((c) => c.name);
       if (!comps.length) { banner("TallyPrime answered but no company is open. Open the company in Tally.", "bad"); return; }
@@ -546,7 +547,8 @@
     const sel = CN.comps.length ? `<select id="cnco">${CN.comps.map((n) => `<option ${n === S.company ? "selected" : ""}>${h(n)}</option>`).join("")}</select>` : '<div class="hint">No company yet. Finish the earlier steps.</div>';
     const steps = [
       ["Download the connector", "Save it on the PC where TallyPrime runs.", `<div class="cn-file"><div><b>SravantixConnector.exe</b><div class="hint">Windows 10 or newer · about 12 MB</div></div><button class="btn primary" data-dl="1">Download</button></div><div class="hint">Windows may warn that the publisher is unknown, because the program is not signed yet. Choose More info, then Run anyway.</div>`],
-      ["Sign in to the connector", "Open it on that PC and sign in with the same login you use on this site.", `<div class="cn-file"><div><b>Open Sravantix Connector</b><div class="hint">Enter this site's address and your login. Your password is used once and is not kept on the PC.</div></div></div><div class="cn-live ${CN.pc ? "ok" : ""}">${CN.pc ? "Connector is online" : "Waiting for the connector to come online…"}</div>`],
+      ["Sign in to the connector", "Open it on that PC and sign in. Or choose Continue with Google in the connector, then type the code it shows here.", `<div class="cn-file"><div><b>Open Sravantix Connector</b><div class="hint">Sign in with your login, or choose Continue with Google. Your password is used once and is not kept on the PC.</div></div></div>
+        <div class="hint" style="margin:10px 0 4px">Signed in with Google in the connector? Type the code shown on the PC:</div><div class="cn-pair"><input id="cncode" placeholder="ABCD-2345" maxlength="9" autocapitalize="characters" autocomplete="off"><button class="btn primary" data-cnpair="1">Approve</button></div><div id="cnpm" class="cn-live"></div><div class="cn-live ${CN.pc ? "ok" : ""}">${CN.pc ? "Connector is online" : "Waiting for the connector to come online…"}</div>`],
       ["Connect TallyPrime", "Let the connector reach TallyPrime on that PC.", `<div class="hint">In TallyPrime press F1 (Help), then Settings, Connectivity, Client/Server configuration. Set <i>TallyPrime acts as</i> to Both and keep the port at 9000. Open your company, then press Check again. The connector's Tally Configuration page can change the port.</div><div class="cn-live ${CN.tally ? "ok" : ""}">${CN.tally ? (CN.comps.length ? "TallyPrime is reachable" : "TallyPrime is reachable, but no company is open") : h(CN.err || (CN.pc ? "TallyPrime did not answer" : "Waiting for the connector"))}</div>`],
       ["Choose your company", "Pick the company this site should work on.", sel + (chosen ? `<div class="cn-live ok">Using ${h(S.company)}</div>` : "")],
       ["Check your books", "Read the ledgers once to make sure everything lines up.", `<button class="btn primary" data-cnchk="1" ${chosen ? "" : "disabled"}>Read ledgers now</button>${CN.check ? `<div class="cn-live ok">${h(CN.check)}</div>` : ""}<div class="hint" style="margin-top:8px">Entries are posted only after you review them. Staff entries wait for approval first.</div>`],
@@ -571,6 +573,7 @@
       $("#v-approvals").innerHTML = vApprovals(); refreshQueue();
     }
     if (d.dl) { downloadConnector(t); return; }
+    if (d.cnpair) { const m = $("#cnpm"); m.className = "cn-live"; m.textContent = "Checking…"; const r = await fetch("/api/pair/approve", { method: "POST", headers: { "Content-Type": "application/json", "X-PIN": S.pin }, body: JSON.stringify({ code: $("#cncode").value }) }).catch(() => null); if (r && r.ok) { m.className = "cn-live ok"; m.textContent = "Approved. The connector will sign in within a few seconds."; setTimeout(async () => { try { await loadConnect(); $("#v-connect").innerHTML = vConnect(); } catch {} }, 6000); } else m.textContent = r ? await r.text() : "Cannot reach the server."; return; }
     if (d.cnopen) { CN.open = +d.cnopen; $("#v-connect").innerHTML = vConnect(); return; }
     if (d.cnchk) { t.disabled = true; try { await loadLedgers(); CN.check = S.ledgers.length + " ledgers read from " + S.company + "."; } catch (x) { CN.check = ""; banner(x.message, "bad"); } $("#v-connect").innerHTML = vConnect(); return; }
     if (d.cnre) { CN.open = 0; try { await loadConnect(); $("#v-connect").innerHTML = vConnect(); } catch (x) { banner(x.message, "bad"); } return; }
