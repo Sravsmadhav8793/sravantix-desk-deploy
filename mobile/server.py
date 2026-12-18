@@ -283,7 +283,7 @@ class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
 if __name__ == "__main__":
     threading.Thread(target=worker, daemon=True).start()
     if any(q["status"] == "waiting" for q in QUEUE): WAKE.set()
-    srv = S(("0.0.0.0", PORT), H)
+    srv = S((os.environ.get("AD_BIND", "0.0.0.0"), PORT), H)
     print("\nSravantix Desk Mobile is running.")
     for ip in lan_ips(): print("  Open on your phone (same Wi-Fi):  http://%s:%d" % (ip, PORT))
     print("  PIN: %s     (stored in pin.txt)" % PIN)
