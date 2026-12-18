@@ -395,3 +395,32 @@ label:has(>select.dd-native){position:relative}
 #tabs button.on svg{background:var(--ic);color:#fff;filter:none;box-shadow:0 8px 16px -8px var(--ic)}
 @media(max-width:899px){#tabs button svg{width:28px!important;height:28px!important;padding:5px}}
 @media(max-width:700px){#logout{white-space:nowrap;padding:4px 10px}.pill{white-space:nowrap}#theme{margin-right:6px}header{padding-left:12px;padding-right:12px}}
+
+/* ---- wide screens: forms and pages use the width (horizontal layouts) ---- */
+@media(min-width:1000px){
+  body[data-view=entry] main{max-width:1240px}
+  #v-entry{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:6px 24px;align-items:start}
+  #v-entry>.row2,#v-entry>.seg{grid-column:1/2}
+  #v-entry>.row2{grid-template-columns:minmax(0,1fr) auto}
+  #v-entry>.seg{grid-template-columns:repeat(6,1fr)}
+  #v-entry>#f{grid-column:1/2;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 16px;align-items:start}
+  #v-entry>#f>*{grid-column:span 1;margin-top:0;margin-bottom:0}
+  #v-entry>#f>.pick,#v-entry>#f>#otherBox{grid-column:span 1}
+  #v-entry>#f>#invBox,#v-entry>#f>#tdsBox,#v-entry>#f>button[type=submit]{grid-column:1/-1}
+  #v-entry>#f label{margin:0 0 14px}#v-entry>#f>.pick,#v-entry>#f>#bankBox,#v-entry>#f>#otherBox{margin:0}#v-entry>#f>.pick .sugg{position:absolute;z-index:20;left:0;right:0}#v-entry>#f>.pick{position:relative}
+  #v-entry>#f>#tdsBox{margin-top:10px}#v-entry>#f>button[type=submit]{margin-top:12px}
+  #v-entry>#review,#v-entry>#cfgBox{grid-column:1/2}
+  #v-entry>h3,#v-entry>.log{grid-column:2/3}
+  #v-entry>h3{grid-row:1;margin-top:0}#v-entry>.log{grid-row:2/span 6;max-height:70vh;overflow:auto}
+  #invBox{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 16px}#invBox>.hint,#invBox>.pick:first-child{grid-column:1/-1}
+  #invBox>.row2{grid-column:1/-1}
+  /* list/report pages: cards sit side by side instead of one long column */
+  .tdsgrid,#v-contractors .kpis,#v-reports .kpis{grid-template-columns:repeat(4,1fr)}
+  #v-ledgers>.card,#v-daybook>.card{max-width:none}
+}
+@media(min-width:1500px){body[data-view=entry] main{max-width:1400px}#v-entry{grid-template-columns:minmax(0,1fr) 400px}}
+@media(min-width:1000px){
+  #v-team .card[style*="padding"]{display:grid;grid-template-columns:1fr 170px 1fr auto;gap:10px;align-items:start}
+  #v-team .card[style*="padding"]>*{margin:0!important}
+  #v-todo>div>.card,#v-todo .card:has(#tdn){display:block}
+}
