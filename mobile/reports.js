@@ -230,5 +230,26 @@
     const q = (v) => { v = v == null ? "" : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
     return [headers].concat(rows).map((r) => r.map(q).join(",")).join("\r\n") + "\r\n";
   }
-  return { groupDays, typeCounts, ledgerTabs, filterLedgers, statementMonths, statementTotals, topHeads, csv, monthList, monthly, profit, ageing, topParties, natureOf, checks, fyRange, monthStart, groupChain, kindOf, buildLedgers, overview, dayBook, statement, contractors, r2 };
+
+  /* ---- TDS helpers: quarters, due dates (a reminder only, nothing is filed), TDS ledger balances ---- */
+  const pad = (n) => String(n).padStart(2, "0"), ymd = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+  function tdsQuarter(fy, q) { // q = 1..4 within the FY that starts on fy.from (1 Apr)
+    const y = +fy.from.slice(0, 4), R = [[ymd(y, 4, 1), ymd(y, 6, 30)], [ymd(y, 7, 1), ymd(y, 9, 30)], [ymd(y, 10, 1), ymd(y, 12, 31)], [ymd(y + 1, 1, 1), ymd(y + 1, 3, 31)]];
+    return R[q - 1];
+  }
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  /* next dates on or after `today`: the monthly deposit (7th of the next month, 30 April for March) and the quarterly return (26Q) */
+  function tdsDue(today) {
+    const y = +today.slice(0, 4), m = +today.slice(5, 7), dep = [];
+    for (let k = -2; k <= 0; k++) { let mm = m + k, yy = y; while (mm < 1) { mm += 12; yy--; } const due = mm === 3 ? ymd(yy, 4, 30) : mm === 12 ? ymd(yy + 1, 1, 7) : ymd(yy, mm + 1, 7); dep.push({ month: MONTHS[mm - 1] + " " + yy, due }); }
+    const deposit = dep.filter((x) => x.due >= today).sort((a, b) => (a.due < b.due ? -1 : 1))[0];
+    const rets = []; for (let yy = y - 1; yy <= y; yy++) rets.push({ q: "Q1 (Apr to Jun " + yy + ")", due: ymd(yy, 7, 31) }, { q: "Q2 (Jul to Sep " + yy + ")", due: ymd(yy, 10, 31) }, { q: "Q3 (Oct to Dec " + yy + ")", due: ymd(yy + 1, 1, 31) }, { q: "Q4 (Jan to Mar " + (yy + 1) + ")", due: ymd(yy + 1, 5, 31) });
+    const ret = rets.filter((x) => x.due >= today).sort((a, b) => (a.due < b.due ? -1 : 1))[0];
+    return { deposit, ret };
+  }
+  function tdsBalances(ledgers) { // credit balance in a TDS ledger = still to be deposited
+    const rows = ledgers.rows.filter((r) => /^tds\b/i.test(r.name) || (/duties/i.test(r.parent) && /\btds\b/i.test(r.name))).map((r) => ({ name: r.name, bal: r2(r.closing) }));
+    return { rows, payable: r2(rows.reduce((s, x) => s + (x.bal > 0 ? x.bal : 0), 0)) };
+  }
+  return { tdsQuarter, tdsDue, tdsBalances, groupDays, typeCounts, ledgerTabs, filterLedgers, statementMonths, statementTotals, topHeads, csv, monthList, monthly, profit, ageing, topParties, natureOf, checks, fyRange, monthStart, groupChain, kindOf, buildLedgers, overview, dayBook, statement, contractors, r2 };
 });

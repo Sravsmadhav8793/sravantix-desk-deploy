@@ -98,7 +98,7 @@
       if (!comps.length) { banner("TallyPrime answered but no company is open. Open the company in Tally.", "bad"); return; }
       if (!comps.includes(S.company)) S.company = comps[0];
       $("#company").innerHTML = comps.map((n) => `<option ${n === S.company ? "selected" : ""}>${h(n)}</option>`).join("");
-      await loadProf(); await loadLedgers(); applyProf(); refreshQueue();
+      await loadProf(); await loadLedgers(); applyProf(); refreshQueue(); startApprovalPoll();
     } catch (e) { banner(e.message, "bad"); }
   }
   async function loadLedgers() {
@@ -390,7 +390,7 @@
     const row = (l, v, c) => `<div class="hrow"><span>${l}</span><b class="${c || ""}">${v}</b></div>`;
     const sideBtns = `<div class="seg2"><button data-rage="recv" class="${side === "recv" ? "on" : ""}">Owed to you</button><button data-rage="pay" class="${side === "pay" ? "on" : ""}">You owe</button></div>`;
     const AGN = ["0–30 days", "31–60 days", "61–90 days", "90+ days"];
-    return `${stamp()}${setupBanner()}<div class="ovgrid"><div class="ovl">
+    return `${stamp()}${setupBanner()}${approvalBanner()}<div class="ovgrid"><div class="ovl">
     <div class="hero"><div class="hd">${h(dt)}</div><small>Owed to you</small><div class="big-n">${money(o.owed)}</div>
       <div class="dim" style="margin:0 0 10px">${o.nRecv} ${o.nRecv === 1 ? "party owes" : "parties owe"} you. That is ${lakh(diff)} ${diff >= 0 ? "more" : "less"} than you owe.</div>
       ${row("You owe", money(o.owe), "dr-c")}${row("Cash and bank", money(o.cash) + (o.cash < 0 ? " (overdrawn)" : ""), o.cash < 0 ? "dr-c" : "")}${row("Sales today", money(salesToday), "cr-c")}${row("Receipts today", money(o.recToday), "cr-c")}${row("Paid today", money(o.payToday))}</div></div><div class="ovr">
@@ -419,6 +419,7 @@
   function downloadCsv(kind) {
     let name, text;
     if (kind === "daybook") { const { rows } = dbRows(); name = "daybook"; text = R.csv(["Date", "Type", "Number", "Party", "Amount", "Reference", "Narration"], rows.map((r) => [r.date, r.type, r.number, r.party, r.amount, r.reference, r.narration])); }
+    else if (kind === "tds") { const { rows, f, t } = tvRows(); name = "tds-vendors"; text = R.csv(["Vendor", "Payments", "Last paid", "Paid (net)", "TDS", "Gross", "Rate %", "From", "To"], rows.map((x) => [x.name, x.payments, x.last, x.paid, x.tds, x.gross, x.rate, f, t])); }
     else if (kind === "ledgers") { const f = R.filterLedgers(D.ledgers.rows, { kind: D.lkind || "all", q: D.cq, sort: D.lsort }); name = "ledgers"; text = R.csv(["Ledger", "Group", "Closing", "Dr/Cr"], f.rows.map((r) => [r.name, r.parent, Math.abs(r.closing).toFixed(2), r.closing < -0.005 ? "Dr" : r.closing > 0.005 ? "Cr" : ""])); }
     else { const x = stLines(D.led); if (!x) return; name = "statement-" + D.led.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 40); text = R.csv(["Date", "Type", "Number", "Narration", "Debit", "Credit", "Balance", "Dr/Cr"], x.asc.map((l) => [l.date, l.type, l.number, l.narration, l.debit || "", l.credit || "", Math.abs(l.balance).toFixed(2), drcr(l.balance)])); }
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + text], { type: "text/csv;charset=utf-8" })); a.download = name + "-" + today() + ".csv";
@@ -475,13 +476,30 @@
     <div class="range"><button data-csv="statement">Download statement as CSV (${asc.length})</button></div>`;
   }
 
-  function vContractors() {
-    const [f, t] = rangeOf(D.crange || "fy"), c = R.contractors(D.ledgers, D.vouchers, f, t);
-    return `${stamp()}${rangeBar(D.crange || "fy").replace(/data-range/g, "data-crange")}
-    <div class="kpis"><div class="kpi"><small>Gross value</small><b>${money(c.total.gross)}</b></div><div class="kpi"><small>TDS deducted</small><b class="dr-c">${money(c.total.tds)}</b></div><div class="kpi"><small>Paid to them</small><b>${money(c.total.paid)}</b></div><div class="kpi"><small>Contractors</small><b>${c.rows.length}</b></div></div>
-    <div class="card">${rowsHtml(c.rows.map((x) => ({ l: x.name, s: `${x.payments} payments · last ${x.last ? dmy(x.last) : "-"} · ${x.rate}%`, r: money(x.gross), rs: `paid ${money(x.paid)} · TDS ${money(x.tds)}`, id: x.name })))}</div>
-    <div class="dim">Any vendor, contractor or professional with TDS booked against them (journal Dr party / Cr a "TDS…" ledger). Gross = paid + TDS.</div>`;
+  const CR = [["fy", "This FY"], ["q1", "Q1 Apr-Jun"], ["q2", "Q2 Jul-Sep"], ["q3", "Q3 Oct-Dec"], ["q4", "Q4 Jan-Mar"], ["month", "This month"]];
+  const cRange = (k) => /^q[1-4]$/.test(k) ? R.tdsQuarter(D.fy, +k[1]) : rangeOf(k || "fy");
+  const dLong = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  function tvRows() {
+    const [f, t] = cRange(D.crange), c = R.contractors(D.ledgers, D.vouchers, f, t), q = (D.tvq || "").toLowerCase().trim(), so = D.tsort || "gross";
+    const rows = c.rows.filter((x) => !q || x.name.toLowerCase().includes(q)).sort(so === "az" ? (a, b) => a.name.localeCompare(b.name) : so === "tds" ? (a, b) => b.tds - a.tds : so === "last" ? (a, b) => (a.last < b.last ? 1 : -1) : (a, b) => b.gross - a.gross);
+    return { c, rows, f, t };
   }
+  function vContractors() {
+    const { c, rows, f, t } = tvRows(), bal = R.tdsBalances(D.ledgers), due = R.tdsDue(today()), so = D.tsort || "gross";
+    const chips = `<div class="range">${CR.map(([k, n]) => `<button data-crange="${k}" class="${(D.crange || "fy") === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
+    const sorts = `<div class="seg2">${[["gross", "Gross"], ["tds", "TDS"], ["last", "Recent"], ["az", "A to Z"]].map(([k, n]) => `<button data-tsort="${k}" class="${so === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
+    return `${stamp()}${chips}
+    <div class="kpis"><div class="kpi"><small>Gross value</small><b>${money(c.total.gross)}</b></div><div class="kpi"><small>TDS deducted</small><b class="dr-c">${money(c.total.tds)}</b></div><div class="kpi"><small>Paid to them</small><b>${money(c.total.paid)}</b></div><div class="kpi"><small>Vendors with TDS</small><b>${c.rows.length}</b></div></div>
+    <div class="card tvdue"><div class="rw"><div><b>TDS still to deposit</b><small>${bal.rows.length ? "Credit balance of " + bal.rows.length + " TDS ledger" + (bal.rows.length === 1 ? "" : "s") + " in Tally" : "No TDS ledger found in Tally"}</small></div><div class="r"><b class="${bal.payable ? "dr-c" : ""}">${money(bal.payable)}</b></div></div>
+    <div class="rw"><div>Next deposit date<small>TDS deducted in ${h(due.deposit.month)}</small></div><div class="r">${h(dLong(due.deposit.due))}</div></div>
+    <div class="rw"><div>Next quarterly return (26Q)<small>${h(due.ret.q)}</small></div><div class="r">${h(dLong(due.ret.due))}</div></div>
+    <div class="dim" style="margin:6px 0 0">Dates are a reminder only. Desk does not deposit TDS or file returns. Check the dates with your CA.</div></div>
+    <input id="tvq" placeholder="Search vendors" value="${h(D.tvq || "")}"><div class="dsp"><span class="dim" style="margin:0">${dmy(f)} to ${dmy(t)} · ${rows.length} ${rows.length === 1 ? "vendor" : "vendors"}</span>${sorts}</div>
+    <div class="card">${rowsHtml(rows.map((x) => ({ l: x.name, s: `${x.payments} payments · last ${x.last ? dmy(x.last) : "-"} · ${x.rate}%`, r: money(x.gross), rs: `paid ${money(x.paid)} · TDS ${money(x.tds)}`, id: x.name })))}</div>
+    <div class="dim">Any vendor, contractor or professional with TDS booked against them (journal Dr party / Cr a "TDS…" ledger). Gross = paid + TDS.</div>
+    <div class="range" style="margin-top:12px"><button data-csv="tds">Download as CSV (${rows.length})</button></div>`;
+  }
+
 
 
   async function loadStock() { if (D.stock) return; D.stock = C.parseStock(await api(C.stockReq(S.company))); }
@@ -554,7 +572,7 @@
     const row = (x) => { const m = x.meta || {}; return `<div class="rw"><div>${h(m.type || "")} · ${h(m.party || "")}<small>${h(m.date || "")} · ${h(m.company || "")}${m.ref ? " · " + h(m.ref) : ""}<br>sent by ${h(x.by)} · ${h(when(x.at))}</small>${x.status === "pending" ? `<div style="margin-top:8px"><button class="btn primary" style="min-height:36px;padding:4px 12px" data-ap="${h(x.id)}">Approve</button> <button class="btn" style="min-height:36px;padding:4px 12px" data-rj="${h(x.id)}">Reject</button></div>` : `<small>${h(x.status)} by ${h(x.decided_by || "")}${x.note ? ": " + h(x.note) : ""}</small>`}</div><div class="r"><b>${money(m.amount || 0)}</b></div></div>`; };
     return `<div class="dim">Entries typed by staff wait here. Approving sends the entry to Tally.</div>${AP.msg ? `<div class="banner ok">${h(AP.msg)}</div>` : ""}<h3>Waiting (${pend.length})</h3><div class="card">${pend.map(row).join("") || '<div class="rw"><div class="hint">Nothing is waiting.</div></div>'}</div>${rest.length ? `<h3>Recently decided</h3><div class="card">${rest.map(row).join("")}</div>` : ""}`;
   }
-  async function loadApprovals() { AP.list = await apiJ("/api/approvals"); }
+  async function loadApprovals() { AP.list = await apiJ("/api/approvals"); APN.n = AP.list.filter((x) => x.status === "pending").length; paintApprovals(); }
   function vTeam() {
     const d = TM.data; if (!d) return '<div class="dim">Loading…</div>';
     const roles = ["owner", "accountant", "staff", "viewer"];
@@ -824,6 +842,25 @@
   }
   const setupBanner = () => (S.role === "owner" || !S.cloud) && !S.prof.setup ? `<div class="card setupbn"><b>Set up Desk for your business</b><div class="dim" style="margin:4px 0 10px">Choose your business type, GSTIN, TDS and ledger names. It takes about two minutes and makes the app fit your books.</div><button class="btn primary" data-v-go="setup">Start setup</button></div>` : "";
 
+
+  /* ---------- approvals alert: a badge on the tab, the page title and a card on Overview ---------- */
+  const APN = { n: 0, timer: null };
+  const approvalBanner = () => APN.n ? `<div class="card setupbn"><b>${APN.n} ${APN.n === 1 ? "entry is" : "entries are"} waiting for your approval</b><div class="dim" style="margin:4px 0 10px">Staff entries are only sent to Tally after you approve them.</div><button class="btn primary" data-v-go="approvals">Review now</button></div>` : "";
+  function paintApprovals() {
+    const b = document.querySelector('#tabs button[data-v="approvals"]'); if (b) { let i = b.querySelector(".bdg"); if (APN.n) { if (!i) { i = document.createElement("i"); i.className = "bdg"; b.appendChild(i); } i.textContent = APN.n; } else if (i) i.remove(); }
+    document.title = (APN.n ? "(" + APN.n + ") " : "") + document.title.replace(/^\(\d+\)\s*/, "");
+  }
+  async function pollApprovals() {
+    if (!S.cloud || !S.pin || !["owner", "accountant"].includes(S.role)) { APN.n = 0; paintApprovals(); return; }
+    try {
+      const l = await apiJ("/api/approvals"), n = l.filter((x) => x.status === "pending").length, more = n > APN.n; APN.n = n; paintApprovals();
+      if (more && D.view === "overview") { try { rerender(true); } catch {} }
+      if (more && D.view !== "approvals") banner(`${n} ${n === 1 ? "entry is" : "entries are"} waiting for your approval. Open Approvals to review.`, "ok");
+    } catch {}
+  }
+  function startApprovalPoll() { clearInterval(APN.timer); pollApprovals(); APN.timer = setInterval(() => { if (!document.hidden) pollApprovals(); }, 30000); }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && APN.timer) pollApprovals(); });
+
   /* ---------- Rules: bank statement keyword -> ledger ---------- */
   const RU = { msg: "", bad: false };
   const ruRules = () => C.rulesFromCsv(S.prof.rules || "");
@@ -1029,6 +1066,7 @@
     if (t.closest("[data-refresh],[data-refresh-all]")) { e.preventDefault(); const all = !!t.closest("[data-refresh-all]"); try { await loadData(true, true, all); rerender(); } catch (err) { banner(err.message, "bad"); } return; }
     if (t.dataset && t.dataset.range) { D.range = t.dataset.range; rerender(); return; }
     if (t.dataset && t.dataset.crange) { D.crange = t.dataset.crange; rerender(); return; }
+    if (t.dataset && t.dataset.tsort) { D.tsort = t.dataset.tsort; rerender(); return; }
     if (t.dataset && t.dataset.dtype !== undefined) { D.dtype = t.dataset.dtype; rerender(); return; }
     if (t.dataset && t.dataset.lkind) { D.lkind = t.dataset.lkind; rerender(); return; }
     if (t.dataset && t.dataset.lsort) { D.lsort = t.dataset.lsort; rerender(); return; }
@@ -1039,7 +1077,7 @@
     const row = t.closest("[data-led]");
     if (row && D.view !== "entry") { D.led = row.dataset.led; await showView("ledgers"); window.scrollTo(0, 0); }
   });
-  document.addEventListener("input", (e) => { if (e.target.id === "dbq") { D.q = e.target.value; rerender(true); } if (e.target.id === "lq") { D.cq = e.target.value; rerender(true); } if (e.target.id === "sq") { D.sq = e.target.value; rerender(true); } if (e.target.id === "iq") { D.iq = e.target.value; rerender(true); } });
+  document.addEventListener("input", (e) => { if (e.target.id === "dbq") { D.q = e.target.value; rerender(true); } if (e.target.id === "lq") { D.cq = e.target.value; rerender(true); } if (e.target.id === "tvq") { D.tvq = e.target.value; rerender(true); } if (e.target.id === "sq") { D.sq = e.target.value; rerender(true); } if (e.target.id === "iq") { D.iq = e.target.value; rerender(true); } });
 
   window.__resetData = () => { D.ledgers = null; D.led = ""; };
   $("#date").value = new Date().toLocaleDateString("en-CA");
