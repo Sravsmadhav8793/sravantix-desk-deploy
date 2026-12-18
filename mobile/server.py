@@ -5,7 +5,7 @@ Standard library only. Run:  python server.py   (or double-click start-mobile.ba
 - Every request needs the PIN (printed at start, stored in pin.txt).
 - Only reads and CREATES vouchers are relayed. Delete / Alter / Cancel requests are refused.
 """
-import hmac, http.server, os, random, re, socket, socketserver, sys, threading, time, urllib.request, urllib.error, json, mimetypes, uuid
+import datetime, hmac, http.server, os, random, re, socket, socketserver, sys, threading, time, urllib.request, urllib.error, json, mimetypes, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)  # the extension folder: core.js, icons/
@@ -71,6 +71,38 @@ def read_result(raw):
     if created >= 1 and errors == 0 and altered == 0: return "done", "In Tally"
     return "failed", errs or ("Tally changed an existing voucher instead of creating one" if altered else "Tally did not create the voucher")
 
+def _decode(raw):
+    return raw.decode("utf-16le", "replace") if raw[:2] in (b"\xff\xfe",) or (len(raw) > 1 and raw[1] == 0 and raw[0] != 0) else raw.decode("utf-8", "replace")
+
+def already_in_tally(item):
+    """Last line of defence against double posting: ask Tally whether a live voucher with this reference, type and
+    amount already exists around this date. Returns a note such as 'Payment #3 on 2026-03-21', or None.
+    A failed or unreadable answer returns None (the post then goes ahead as before); an unreachable Tally raises."""
+    m = item.get("meta") or {}; ref = (m.get("ref") or "").strip(); date = (m.get("date") or "").strip()
+    if not ref or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date): return None
+    co = m.get("company") or (re.search(r"<SVCURRENTCOMPANY>(.*?)</SVCURRENTCOMPANY>", item.get("xml", ""), re.S) or [0, ""])[1]
+    d0 = datetime.date.fromisoformat(date); f, t = (d0 - datetime.timedelta(days=1)).strftime("%Y%m%d"), (d0 + datetime.timedelta(days=1)).strftime("%Y%m%d")
+    fields = "".join("<NATIVEMETHOD>%s</NATIVEMETHOD>" % x for x in ("Date", "VoucherTypeName", "VoucherNumber", "Reference", "IsCancelled", "IsOptional", "AllLedgerEntries.LedgerName", "AllLedgerEntries.Amount"))
+    req = ("<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>ADVouchers</ID></HEADER><BODY><DESC><STATICVARIABLES>"
+           "<SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>%s<SVFROMDATE>%s</SVFROMDATE><SVTODATE>%s</SVTODATE></STATICVARIABLES><TDL><TDLMESSAGE>"
+           '<COLLECTION NAME="ADVouchers" ISMODIFY="No" ISINITIALIZE="No" ISOPTION="No" ISINTERNAL="No"><TYPE>Voucher</TYPE>%s</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>'
+           % (("<SVCURRENTCOMPANY>%s</SVCURRENTCOMPANY>" % co) if co else "", f, t, fields))
+    raw, _ = tally_post(req.encode("utf-8"), timeout=60); txt = _decode(raw)
+    try: amt = abs(float(m.get("amount") or 0))
+    except ValueError: amt = 0
+    for b in re.finditer(r"<VOUCHER\b[^>]*>(.*?)</VOUCHER>", txt, re.S):
+        body = b.group(1); tg = lambda k: (re.search(r"<%s>(.*?)</%s>" % (k, k), body, re.S) or [0, ""])[1].strip()
+        if tg("REFERENCE") != ref or re.match(r"(?i)yes", tg("ISCANCELLED")) or re.match(r"(?i)yes", tg("ISOPTIONAL")): continue
+        if m.get("type") and tg("VOUCHERTYPENAME") and tg("VOUCHERTYPENAME") != m["type"]: continue
+        amts = []
+        for a in re.findall(r"<AMOUNT>(.*?)</AMOUNT>", body):
+            try: amts.append(abs(float(a)))
+            except ValueError: pass
+        if amt and amts and not any(abs(x - amt) < 0.01 for x in amts): continue
+        dd = tg("DATE"); dd = "%s-%s-%s" % (dd[:4], dd[4:6], dd[6:8]) if re.fullmatch(r"\d{8}", dd) else dd
+        return "%s #%s on %s" % (tg("VOUCHERTYPENAME") or m.get("type") or "Voucher", tg("VOUCHERNUMBER") or "?", dd)
+    return None
+
 def worker():
     while True:
         WAKE.wait(15); WAKE.clear()
@@ -80,6 +112,10 @@ def worker():
                 if not item: break
                 item["status"] = "sending"; item["tries"] = item.get("tries", 0) + 1; save(QFILE, QUEUE); xml = item["xml"]
             try:
+                dup = already_in_tally(item)
+                if dup:   # booked earlier (or by someone else): never post it twice
+                    with DLOCK: item["status"], item["msg"], item["done_at"] = "done", "Already in Tally (%s). Not posted again." % dup, time.time(); save(QFILE, QUEUE)
+                    continue
                 raw, _ = tally_post(xml.encode("utf-8"))
                 st, msg = read_result(raw)
             except Exception as e:
@@ -186,6 +222,10 @@ class H(http.server.BaseHTTPRequestHandler):
             if not b or not isinstance(b.get("xml"), str) or not isinstance(b.get("meta"), dict): return self._send(400, b"bad request")
             x = b["xml"]
             if FORBIDDEN.search(x) or not re.search(r"<TALLYREQUEST>\s*Import Data\s*</TALLYREQUEST>", x, re.I): return self._send(403, b"Only create-voucher requests can be queued.")
+            mt = {k: str(v)[:200] for k, v in b["meta"].items()}
+            with DLOCK:
+                same = next((x for x in QUEUE if x["status"] in ("waiting", "sending") and mt.get("ref") and all(x["meta"].get(k) == mt.get(k) for k in ("company", "type", "date", "amount", "ref"))), None)
+            if same: return self._send(409, ("The same entry (reference %s) is already waiting to be sent." % mt["ref"]).encode())
             q = {"id": uuid.uuid4().hex[:12], "meta": {k: str(v)[:200] for k, v in b["meta"].items()}, "xml": x, "status": "waiting", "msg": "", "at": time.time(), "tries": 0}
             with DLOCK: QUEUE.append(q); del QUEUE[:-300]; save(QFILE, QUEUE)
             WAKE.set(); return self._json_out({"id": q["id"]})
