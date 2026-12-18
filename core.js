@@ -7,7 +7,7 @@
   "use strict";
 
   const SUSPENSE = "Suspense";
-  const DEFAULT_TDS_LEDGER = "TDS on Ind/Huf  Contractors"; // two spaces, as in the books
+  const DEFAULT_TDS_LEDGER = ""; // chosen per company on the Setup screen
   const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
 
   const pad = (n) => String(n).padStart(2, "0");
@@ -166,7 +166,7 @@
       rules.map((r) => [r.keyword, r.ledger, r.voucher_type || "", r.tds_rate || "", r.tds_ledger || ""])));
 
   /* ---------- turning a statement row into a proposed voucher ---------- */
-  function proposeRow(r, rules) {
+  function proposeRow(r, rules, def) {
     const rule = matchRule(rules, r.narr);
     const isDebit = r.dr > 0; // money out of the bank
     const amount = isDebit ? r.dr : r.cr;
@@ -177,7 +177,7 @@
       matched: !!rule,
       vtype,
       tdsRate: rule && rule.tds_rate && vtype === "Payment" ? parseFloat(rule.tds_rate) || 0 : 0,
-      tdsLedger: (rule && rule.tds_ledger) || DEFAULT_TDS_LEDGER,
+      tdsLedger: (rule && rule.tds_ledger) || (def && def.tdsLedger) || DEFAULT_TDS_LEDGER,
     };
   }
 

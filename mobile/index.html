@@ -75,9 +75,9 @@
     <label>Narration<input id="narr" placeholder="e.g. NEFT to Masud Rana"></label>
 
     <div id="tdsBox" class="tds">
-      <label class="chk"><input type="checkbox" id="tdsOn"> Contractor: amount is NET of TDS</label>
+      <label class="chk"><input type="checkbox" id="tdsOn"> TDS applies: amount paid is NET of TDS</label>
       <div id="tdsFields" hidden>
-        <div class="row2"><label>TDS %<input id="tdsRate" inputmode="decimal" value="1"></label><label>TDS ledger<input id="tdsLedger" value="TDS on Ind/Huf  Contractors"></label></div>
+        <div class="row2"><label>TDS %<input id="tdsRate" inputmode="decimal" placeholder="e.g. 2"></label><label>TDS ledger<input id="tdsLedger" placeholder="Your TDS ledger in Tally"></label></div>
         <div class="hint" id="tdsCalc"></div>
       </div>
     </div>
@@ -111,9 +111,11 @@
   <div id="v-approvals" class="view" hidden></div>
   <div id="v-connect" class="view" hidden></div>
   <div id="v-team" class="view" hidden></div>
+  <div id="v-rules" class="view" hidden></div>
+  <div id="v-setup" class="view" hidden></div>
 </main>
 <nav id="tabs" hidden>
-  <button data-v="entry" class="on">Entry</button><button data-v="overview">Overview</button><button data-v="reports">Reports</button><button data-v="daybook">Day Book</button><button data-v="ledgers">Ledgers</button><button data-v="contractors">Contractors</button><button data-v="reminders">Reminders</button><button data-v="bank">Bank Match</button><button data-v="items">Items</button><button data-v="checks">Checks</button><button data-v="activity">Activity</button><button data-v="inbox">Inbox</button><button data-v="approvals" hidden>Approvals</button><button data-v="connect" hidden>Connect</button><button data-v="team" hidden>Team</button><button data-v="dev">Dev</button><button data-v="todo">To-do</button>
+  <button data-v="entry" class="on">Entry</button><button data-v="overview">Overview</button><button data-v="reports">Reports</button><button data-v="daybook">Day Book</button><button data-v="ledgers">Ledgers</button><button data-v="contractors">TDS &amp; Vendors</button><button data-v="reminders">Reminders</button><button data-v="bank">Bank Match</button><button data-v="items">Items</button><button data-v="checks">Checks</button><button data-v="activity">Activity</button><button data-v="inbox">Inbox</button><button data-v="rules">Rules</button><button data-v="setup">Setup</button><button data-v="approvals" hidden>Approvals</button><button data-v="connect" hidden>Connect</button><button data-v="team" hidden>Team</button><button data-v="dev">Dev</button><button data-v="todo">To-do</button>
 </nav>
 <script src="/core.js"></script><script src="/rules.js"></script><script src="/invoice.js"></script><script src="/reports.js"></script><script src="/entries.js"></script><script src="/m.js"></script>
 </body></html>

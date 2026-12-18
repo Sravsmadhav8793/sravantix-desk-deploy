@@ -7,7 +7,7 @@
   const ls = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
   const S = { cfg: Object.assign({}, window.Entries.DEFAULTS, (() => { try { return JSON.parse(localStorage.getItem("adm_cfg") || "{}"); } catch { return {}; } })()), pin: ls.get("adm_pin", ""), type: "Payment", company: ls.get("adm_company", ""), ledgers: [], set: new Set(), banks: [], pending: null,
-    cloud: false, role: ls.get("adm_role", ""), user: ls.get("adm_user", ""), dry: ls.get("adm_dry", true), log: ls.get("adm_log", []), localRefs: ls.get("adm_refs", {}) };
+    prof: ls.get("adm_prof", {}), cloud: false, role: ls.get("adm_role", ""), user: ls.get("adm_user", ""), dry: ls.get("adm_dry", true), log: ls.get("adm_log", []), localRefs: ls.get("adm_refs", {}) };
 
   /* ---------- transport (through the PC relay) ---------- */
   class Offline extends Error {}
@@ -75,8 +75,9 @@
     const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } });
     if (r.ok) boot(); else $("#gateMsg").textContent = r.status === 429 ? "Too many tries. Wait a minute." : "Wrong PIN.";
   };
-  const ROLE_TABS = { viewer: ["entry", "bank", "inbox", "todo", "dev", "approvals", "team", "connect"], staff: ["dev", "approvals", "team", "connect"], accountant: ["dev", "team", "connect"], owner: [] };
-  function applyRole() {
+  const ROLE_TABS = { viewer: ["entry", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["dev", "team", "connect", "setup"], owner: [] };
+  function applyRole() { applyRole0(); applyAddons(); }
+  function applyRole0() {
     if (!S.cloud) return;
     const hide = ROLE_TABS[S.role] || [];
     document.querySelectorAll("#tabs button").forEach((b) => { const v = b.dataset.v; b.hidden = hide.includes(v) || (v === "approvals" && !["owner", "accountant"].includes(S.role)) || (v === "team" && S.role !== "owner") || (v === "connect" && S.role !== "owner"); });
@@ -97,7 +98,7 @@
       if (!comps.length) { banner("TallyPrime answered but no company is open. Open the company in Tally.", "bad"); return; }
       if (!comps.includes(S.company)) S.company = comps[0];
       $("#company").innerHTML = comps.map((n) => `<option ${n === S.company ? "selected" : ""}>${h(n)}</option>`).join("");
-      await loadLedgers(); refreshQueue();
+      await loadProf(); await loadLedgers(); applyProf(); refreshQueue();
     } catch (e) { banner(e.message, "bad"); }
   }
   async function loadLedgers() {
@@ -150,7 +151,7 @@
     const t = S.type; if (t !== "Sales" && t !== "Purchase") return;
     const tx = parseFloat($("#taxable").value), rate = parseFloat($("#rate").value) || 0;
     if (!(tx > 0)) { $("#invCalc").textContent = ""; return; }
-    const g = (t === "Purchase" ? (($("#gstin").value.trim() ? !window.Entries.isIntra($("#gstin").value) : $("#inter").checked)) : $("#inter").checked);
+    const g = (t === "Purchase" ? (($("#gstin").value.trim() ? !window.Entries.isIntra($("#gstin").value, S.cfg.stateCode) : $("#inter").checked)) : $("#inter").checked);
     if (t === "Purchase" && $("#gstin").value.trim()) $("#inter").checked = g;
     const s = window.Entries.gstSplit(tx, rate, g);
     $("#invCalc").textContent = g ? `IGST ${inr(s.igst)} · Invoice total ${inr(tx + s.tax)}` : `CGST ${inr(s.cgst)} + SGST ${inr(s.sgst)} · Invoice total ${inr(tx + s.tax)}`;
@@ -389,7 +390,7 @@
     const row = (l, v, c) => `<div class="hrow"><span>${l}</span><b class="${c || ""}">${v}</b></div>`;
     const sideBtns = `<div class="seg2"><button data-rage="recv" class="${side === "recv" ? "on" : ""}">Owed to you</button><button data-rage="pay" class="${side === "pay" ? "on" : ""}">You owe</button></div>`;
     const AGN = ["0–30 days", "31–60 days", "61–90 days", "90+ days"];
-    return `${stamp()}<div class="ovgrid"><div class="ovl">
+    return `${stamp()}${setupBanner()}<div class="ovgrid"><div class="ovl">
     <div class="hero"><div class="hd">${h(dt)}</div><small>Owed to you</small><div class="big-n">${money(o.owed)}</div>
       <div class="dim" style="margin:0 0 10px">${o.nRecv} ${o.nRecv === 1 ? "party owes" : "parties owe"} you. That is ${lakh(diff)} ${diff >= 0 ? "more" : "less"} than you owe.</div>
       ${row("You owe", money(o.owe), "dr-c")}${row("Cash and bank", money(o.cash) + (o.cash < 0 ? " (overdrawn)" : ""), o.cash < 0 ? "dr-c" : "")}${row("Sales today", money(salesToday), "cr-c")}${row("Receipts today", money(o.recToday), "cr-c")}${row("Paid today", money(o.payToday))}</div></div><div class="ovr">
@@ -479,7 +480,7 @@
     return `${stamp()}${rangeBar(D.crange || "fy").replace(/data-range/g, "data-crange")}
     <div class="kpis"><div class="kpi"><small>Gross value</small><b>${money(c.total.gross)}</b></div><div class="kpi"><small>TDS deducted</small><b class="dr-c">${money(c.total.tds)}</b></div><div class="kpi"><small>Paid to them</small><b>${money(c.total.paid)}</b></div><div class="kpi"><small>Contractors</small><b>${c.rows.length}</b></div></div>
     <div class="card">${rowsHtml(c.rows.map((x) => ({ l: x.name, s: `${x.payments} payments · last ${x.last ? dmy(x.last) : "-"} · ${x.rate}%`, r: money(x.gross), rs: `paid ${money(x.paid)} · TDS ${money(x.tds)}`, id: x.name })))}</div>
-    <div class="dim">A contractor is any creditor with TDS booked against them (journal Dr party / Cr a "TDS…" ledger). Gross = paid + TDS.</div>`;
+    <div class="dim">Any vendor, contractor or professional with TDS booked against them (journal Dr party / Cr a "TDS…" ledger). Gross = paid + TDS.</div>`;
   }
 
 
@@ -725,8 +726,8 @@
       for (const n of wb.SheetNames) { try { const p = C.parseStatement(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: "" })); if (p.rows.length) { parsed = p; break; } } catch (e) { last = e; } }
       if (!parsed) throw last || new Error("No transactions found in this file.");
       B.bank = $("#bkbank") ? $("#bkbank").value : B.bank || (S.banks[0] || {}).name || "";
-      const rules = C.rulesFromCsv(window.SEED_RULES_CSV || "");
-      B.rows = parsed.rows.map((r, i) => Object.assign(C.proposeRow(r, rules), { id: i, ref: r.ref, include: false, note: r.note || "" }));
+      const rules = C.rulesFromCsv(S.prof.rules || "");
+      B.rows = parsed.rows.map((r, i) => Object.assign(C.proposeRow(r, rules, { tdsLedger: S.prof.tdsLedger }), { id: i, ref: r.ref, include: false, note: r.note || "" }));
       B.file = file.name; await bankDedupe(B.rows);
       B.rows.forEach((r) => { r.include = r.status === "new" && r.matched && S.set.has(r.ledger); });
     } catch (e) { B.err = e.message; B.rows = []; }
@@ -759,6 +760,8 @@
       }
       const bad = sel.filter((r) => !S.set.has(r.ledger)); if (bad.length) throw new Error(`Ledger not in Tally: ${[...new Set(bad.map((r) => r.ledger))].slice(0, 3).join(", ")}. Fix the ledger or untick the line.`);
       const susp = sel.filter((r) => r.ledger === C.SUSPENSE).length;
+      const noTds = sel.filter((r) => r.vtype === "Payment" && parseFloat(r.tdsRate) > 0 && !r.tdsLedger).length;
+      if (noTds) { banner(`${noTds} line(s) have a TDS rate but no TDS ledger. Choose your TDS ledger on the Setup screen first.`, "bad"); rerender(); return; }
       if (susp && !confirm(`${susp} line(s) go to Suspense. Send anyway?`)) { rerender(); return; }
       if (!confirm(`${S.dry ? "DRY RUN. " : ""}Send ${sel.length} entries to Tally?`)) { rerender(); return; }
       let n = 0;
@@ -783,7 +786,126 @@
     if (d.bt !== undefined) { const r = B.rows.find((x) => x.id == d.bt); if (r) r.tdsRate = parseFloat(e.target.value) || 0; }
   });
   document.addEventListener("click", (e) => { const d = e.target.dataset || {}; if (d.bf) { B.filter = d.bf; rerender(); } if (e.target.id === "bkpost") bankPost(); });
-  const VIEWS = { reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors };
+
+  /* ---------- company profile: business type, add-ons, own GSTIN, TDS defaults, bank rules ---------- */
+  const BT = [["trading", "Trading or wholesale", { items: 1, tds: 1, bank: 1, reminders: 1 }], ["retail", "Retail shop", { items: 1, tds: 0, bank: 1, reminders: 1 }], ["services", "Services or professional", { items: 0, tds: 1, bank: 1, reminders: 1 }],
+    ["manufacturing", "Manufacturing", { items: 1, tds: 1, bank: 1, reminders: 1 }], ["realestate", "Real estate or construction", { items: 0, tds: 1, bank: 1, reminders: 1 }], ["other", "Something else", { items: 1, tds: 1, bank: 1, reminders: 1 }]];
+  const ADDONS = [["tds", "TDS & Vendors", "TDS on vendor, contractor and professional payments, with a vendor-wise summary.", "contractors"], ["items", "Items", "Stock items and stock value. Needs inventory switched on in Tally.", "items"],
+    ["bank", "Bank Match", "Turn bank statements into Tally entries.", "bank"], ["reminders", "Reminders", "Payment and follow-up reminders.", "reminders"]];
+  const CFG_LAB = { salesLedger: "Sales ledger", outCgst: "Output CGST ledger", outSgst: "Output SGST ledger", outIgst: "Output IGST ledger", cgstLedger: "Purchase CGST ledger", sgstLedger: "Purchase SGST ledger", roundOffLedger: "Round off ledger", localLedger: "Local purchase ledger", interLedger: "Interstate purchase ledger" };
+  const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+  const addonOn = (k) => { const v = S.prof.addons && S.prof.addons[k]; return v === undefined || v === null ? true : !!v; };
+  function applyAddons() {
+    ADDONS.forEach(([k, , , v]) => { if (!addonOn(k)) { const b = document.querySelector(`#tabs button[data-v="${v}"]`); if (b) b.hidden = true; } });
+    if (!addonOn("tds") && D.view === "contractors" || !addonOn("items") && D.view === "items" || !addonOn("bank") && D.view === "bank" || !addonOn("reminders") && D.view === "reminders") showView("overview");
+  }
+  async function loadProf() {
+    if (S.cloud) { try { const r = await fetch("/api/profile", { headers: { "X-PIN": S.pin } }); if (r.ok) S.prof = await r.json(); } catch {} }
+    else S.prof = ls.get("adm_prof", {});
+  }
+  async function saveProf() {
+    if (S.cloud) await apiJ("/api/profile", S.prof); else ls.set("adm_prof", S.prof);
+    applyProf();
+  }
+  function autoTds() { // suggest a TDS ledger found in this company's Tally when none is chosen yet
+    const el = $("#tdsLedger"); if (!el || el.value.trim() || S.prof.tdsLedger) return;
+    const c = S.ledgers.filter((l) => /^tds\b/i.test(l.name)).sort((a, b) => (/contractor/i.test(b.name) ? 1 : 0) - (/contractor/i.test(a.name) ? 1 : 0))[0]; if (c) el.value = c.name;
+  }
+  function applyProf() {
+    const P = S.prof || {};
+    if (P.cfg) Object.keys(window.Entries.DEFAULTS).forEach((k) => { if (P.cfg[k]) S.cfg[k] = P.cfg[k]; });
+    if (P.gstin && GSTIN_RE.test(P.gstin)) S.cfg.stateCode = P.gstin.slice(0, 2); else if (!S.cfg.stateCode) S.cfg.stateCode = "29";
+    ls.set("adm_cfg", S.cfg);
+    document.querySelectorAll("#cfgFields input[data-cfg]").forEach((i) => { i.value = S.cfg[i.dataset.cfg] || ""; });
+    if (P.tdsRate && $("#tdsRate")) $("#tdsRate").value = P.tdsRate;
+    if (P.tdsLedger && $("#tdsLedger")) $("#tdsLedger").value = P.tdsLedger;
+    autoTds(); applyAddons();
+    if (D.view === "rules" || D.view === "setup" || D.view === "overview") { try { rerender(); } catch {} }
+  }
+  const setupBanner = () => (S.role === "owner" || !S.cloud) && !S.prof.setup ? `<div class="card setupbn"><b>Set up Desk for your business</b><div class="dim" style="margin:4px 0 10px">Choose your business type, GSTIN, TDS and ledger names. It takes about two minutes and makes the app fit your books.</div><button class="btn primary" data-v-go="setup">Start setup</button></div>` : "";
+
+  /* ---------- Rules: bank statement keyword -> ledger ---------- */
+  const RU = { msg: "", bad: false };
+  const ruRules = () => C.rulesFromCsv(S.prof.rules || "");
+  async function ruSave(list, msg) { S.prof.rules = C.rulesToCsv(list); try { await saveProf(); RU.msg = msg; RU.bad = false; } catch (e) { RU.msg = e.message; RU.bad = true; } rerender(); }
+  function vRules() {
+    const L = ruRules(), nm = new Set(S.ledgers.map((l) => l.name));
+    return `<h3>Bank statement rules</h3><div class="dim" style="margin:0 0 10px">When a line in a bank statement contains a keyword, Bank Match proposes the ledger, voucher type and TDS you set here. Rules are shared with your team.</div>
+    ${RU.msg ? `<div class="card" style="padding:10px 14px;${RU.bad ? "color:var(--bad)" : "color:var(--ok)"}">${h(RU.msg)}</div>` : ""}
+    <div class="card"><div class="row2"><label>Keyword in the bank line<input id="ruK" placeholder="e.g. SHARMA SERVICES"></label><label>Ledger in Tally<input id="ruL" list="rulist" placeholder="Start typing"></label></div>
+    <datalist id="rulist">${S.ledgers.slice(0, 1500).map((l) => `<option value="${h(l.name)}">`).join("")}</datalist>
+    <div class="row2"><label>Voucher type<select id="ruT"><option value="">Automatic (Payment or Receipt)</option><option>Payment</option><option>Receipt</option><option>Contra</option><option>Journal</option></select></label><label>TDS % (payments)<input id="ruR" inputmode="decimal" placeholder="optional"></label></div>
+    <label>TDS ledger (if TDS applies)<input id="ruD" list="rulist" placeholder="${h(S.prof.tdsLedger || "optional")}"></label>
+    <button class="btn primary" data-ru="add" style="margin-top:10px">Add rule</button></div>
+    <h3>${L.length} ${L.length === 1 ? "rule" : "rules"}</h3>
+    <div class="card">${L.length ? L.map((r, i) => `<div class="rw"><div>${h(r.keyword)}<small>${h(r.ledger)}${r.voucher_type ? " · " + h(r.voucher_type) : ""}${r.tds_rate ? " · TDS " + h(r.tds_rate) + "%" : ""}${nm.has(r.ledger) ? "" : ' · <span class="dr-c">not in Tally</span>'}</small></div><div class="r"><button class="btn" data-ru="del" data-i="${i}">Delete</button></div></div>`).join("") : '<div class="rw"><div class="hint">No rules yet. Add one above, or import a CSV.</div></div>'}</div>
+    <div class="range" style="margin-top:12px"><button data-ru="exp">Export CSV</button><button data-ru="imp">Import CSV</button><input type="file" id="ruF" accept=".csv,text/csv" hidden></div>
+    <div class="dim">CSV columns: keyword, ledger, voucher_type, tds_rate, tds_ledger. Importing adds to your rules and replaces any with the same keyword.</div>`;
+  }
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-ru]"); if (!b) return; const a = b.dataset.ru, L = ruRules();
+    if (a === "add") {
+      const k = $("#ruK").value.trim(), l = $("#ruL").value.trim(), t = $("#ruT").value, r = $("#ruR").value.trim(), d = $("#ruD").value.trim();
+      if (!k || !l) { RU.msg = "Enter a keyword and a ledger."; RU.bad = true; rerender(); return; }
+      if (r && !(parseFloat(r) > 0 && parseFloat(r) < 100)) { RU.msg = "TDS % must be between 0 and 100."; RU.bad = true; rerender(); return; }
+      const nl = L.filter((x) => x.keyword.toLowerCase() !== k.toLowerCase()); nl.push({ keyword: k, ledger: l, voucher_type: t, tds_rate: r, tds_ledger: d });
+      await ruSave(nl, S.set.has(l) ? "Rule saved." : "Rule saved. That ledger is not in Tally yet, so entries using it will be held back until you create it.");
+    } else if (a === "del") { L.splice(+b.dataset.i, 1); await ruSave(L, "Rule deleted."); }
+    else if (a === "exp") { const x = document.createElement("a"); x.href = URL.createObjectURL(new Blob(["\ufeff" + C.rulesToCsv(L)], { type: "text/csv;charset=utf-8" })); x.download = "bank-rules-" + today() + ".csv"; document.body.appendChild(x); x.click(); setTimeout(() => { URL.revokeObjectURL(x.href); x.remove(); }, 500); }
+    else if (a === "imp") $("#ruF").click();
+  });
+  document.addEventListener("change", async (e) => {
+    if (e.target.id !== "ruF" || !e.target.files[0]) return;
+    try { const add = C.rulesFromCsv(await e.target.files[0].text()); if (!add.length) throw new Error("No rules found. The first row must have the headings keyword, ledger, voucher_type, tds_rate, tds_ledger."); const keys = new Set(add.map((x) => x.keyword.toLowerCase())); await ruSave(ruRules().filter((x) => !keys.has(x.keyword.toLowerCase())).concat(add), `Imported ${add.length} rules.`); }
+    catch (err) { RU.msg = err.message; RU.bad = true; rerender(); }
+  });
+
+  /* ---------- Setup wizard ---------- */
+  const WZ = { step: 0, d: {}, msg: "",
+    init() { const P = S.prof || {}, t = BT.find((x) => x[0] === P.type); this.step = 0; this.msg = ""; this.d = { type: P.type || "", gstin: P.gstin || "", tdsRate: P.tdsRate || "", tdsLedger: P.tdsLedger || ($("#tdsLedger") && $("#tdsLedger").value.trim()) || "", cfg: Object.assign({}, WZ.guess(), P.cfg || {}), addons: Object.assign({}, t ? t[2] : { items: 1, tds: 1, bank: 1, reminders: 1 }, P.addons || {}) }; },
+    guess() { // best matches for the invoice ledger names, found in this company's Tally
+      const L = S.ledgers, f = (re, par) => { const x = L.find((l) => re.test(l.name) && (!par || par.test(l.parent))); return x ? x.name : ""; }, o = {};
+      o.salesLedger = f(/^sales\b/i, /sales/i) || f(/./, /^sales accounts$/i); o.outCgst = f(/output.*cgst|cgst.*output/i); o.outSgst = f(/output.*sgst|sgst.*output/i); o.outIgst = f(/output.*igst|igst.*output/i);
+      o.cgstLedger = f(/^cgst$|input.*cgst|cgst.*input/i); o.sgstLedger = f(/^sgst$|input.*sgst|sgst.*input/i); o.roundOffLedger = f(/round/i); o.localLedger = f(/local.*purchase|purchase.*local/i); o.interLedger = f(/inter.*purchase|purchase.*inter|igst.*purchase/i);
+      Object.keys(o).forEach((k) => { if (!o[k]) delete o[k]; }); return o;
+    } };
+  const WSTEPS = ["Business", "GSTIN", "TDS", "Ledgers", "Features"];
+  function vSetup() {
+    const d = WZ.d, st = WZ.step, dots = `<div class="wzdots">${WSTEPS.map((n, i) => `<span class="${i === st ? "on" : i < st ? "done" : ""}">${i + 1}. ${n}</span>`).join("")}</div>`;
+    let body = "";
+    if (st === 0) body = `<h3>What kind of business is it?</h3><div class="dim" style="margin:0 0 10px">This only decides which extra screens are switched on. You can change them later.</div><div class="wzopts">${BT.map(([k, n]) => `<button data-wz="type" data-k="${k}" class="${d.type === k ? "on" : ""}">${h(n)}</button>`).join("")}</div>`;
+    else if (st === 1) { const g = d.gstin.trim().toUpperCase(); body = `<h3>Your own GSTIN</h3><div class="dim" style="margin:0 0 10px">Optional. Desk uses its first two digits (your state) to decide whether a purchase is local (CGST + SGST) or interstate (IGST). Leave it empty if you are not registered.</div><label>GSTIN<input id="wzG" value="${h(d.gstin)}" maxlength="15" placeholder="15 characters" autocomplete="off"></label><div class="dim" id="wzGm">${!g ? "" : GSTIN_RE.test(g) ? "Looks valid. State code " + g.slice(0, 2) + "." : "This does not look like a GSTIN yet."}</div>`; }
+    else if (st === 2) { const cand = S.ledgers.filter((l) => /tds/i.test(l.name)); body = `<h3>TDS on payments</h3><div class="dim" style="margin:0 0 10px">If you deduct TDS when paying vendors, contractors, professionals or rent, set a usual rate and your TDS ledger. You can still change them on each entry.</div><label class="chk"><input type="checkbox" id="wzT" ${d.addons.tds ? "checked" : ""}> I deduct TDS on some payments</label><div class="row2"><label>Usual TDS %<input id="wzR" inputmode="decimal" value="${h(d.tdsRate)}" placeholder="e.g. 2"></label><label>TDS ledger in Tally<input id="wzL" list="wzTl" value="${h(d.tdsLedger)}" placeholder="Your TDS ledger"></label></div><datalist id="wzTl">${cand.map((l) => `<option value="${h(l.name)}">`).join("")}</datalist><div class="dim"><span id="wzLm">${d.tdsLedger && !S.set.has(d.tdsLedger) ? '<span class="dr-c">That ledger is not in this Tally company.</span>' : ""}</span> ${cand.length ? cand.length + " TDS ledgers found in Tally." : "No ledger with TDS in its name was found in this Tally company."}</div>`; }
+    else if (st === 3) body = `<h3>Ledger names for invoices</h3><div class="dim" style="margin:0 0 10px">Desk used the names it found in your Tally. Correct any that are wrong or empty. They must match Tally exactly.</div>${Object.keys(CFG_LAB).map((k) => { const v = d.cfg[k] || ""; return `<label>${CFG_LAB[k]} <small class="${!v || S.set.has(v) ? "" : "dr-c"}">${!v ? "" : S.set.has(v) ? "found in Tally" : "not in Tally"}</small><input data-wzc="${k}" list="wzCl" value="${h(v)}"></label>`; }).join("")}<datalist id="wzCl">${S.ledgers.slice(0, 1500).map((l) => `<option value="${h(l.name)}">`).join("")}</datalist>`;
+    else body = `<h3>Switch on what you need</h3><div class="dim" style="margin:0 0 10px">Hidden screens stay available any time from this page.</div>${ADDONS.map(([k, n, ds]) => `<label class="chk wzad"><input type="checkbox" data-wza="${k}" ${d.addons[k] ? "checked" : ""}><span><b>${h(n)}</b><small>${h(ds)}</small></span></label>`).join("")}`;
+    return `${dots}${WZ.msg ? `<div class="card" style="padding:10px 14px;color:var(--bad)">${h(WZ.msg)}</div>` : ""}<div class="card">${body}</div>
+    <div class="range" style="margin-top:12px">${st > 0 ? '<button data-wz="back">Back</button>' : ""}${st < 4 ? '<button class="on" data-wz="next">Next</button>' : '<button class="on" data-wz="finish">Save setup</button>'}</div>`;
+  }
+  document.addEventListener("click", async (e) => {
+    const g = e.target.closest("[data-v-go]"); if (g) { showView(g.dataset.vGo); return; }
+    const b = e.target.closest("[data-wz]"); if (!b) return; const a = b.dataset.wz, d = WZ.d;
+    if (a === "type") { d.type = b.dataset.k; d.addons = Object.assign({}, BT.find((x) => x[0] === d.type)[2]); rerender(); return; }
+    if (a === "back") { WZ.step = Math.max(0, WZ.step - 1); WZ.msg = ""; rerender(); return; }
+    if (a === "next") {
+      WZ.msg = "";
+      if (WZ.step === 0 && !d.type) WZ.msg = "Choose the kind of business first.";
+      else if (WZ.step === 1 && d.gstin.trim() && !GSTIN_RE.test(d.gstin.trim().toUpperCase())) WZ.msg = "That GSTIN is not valid. Fix it or leave it empty.";
+      else if (WZ.step === 2 && d.addons.tds && d.tdsRate && !(parseFloat(d.tdsRate) > 0 && parseFloat(d.tdsRate) < 100)) WZ.msg = "TDS % must be between 0 and 100.";
+      if (!WZ.msg) WZ.step++; rerender(); window.scrollTo(0, 0); return;
+    }
+    if (a === "finish") {
+      S.prof = Object.assign({}, S.prof, { v: 1, setup: true, type: d.type, gstin: d.gstin.trim().toUpperCase(), addons: d.addons, tdsRate: d.addons.tds ? String(d.tdsRate || "") : "", tdsLedger: d.addons.tds ? d.tdsLedger.trim() : "", cfg: d.cfg });
+      try { await saveProf(); banner("Setup saved.", "ok"); showView("overview"); } catch (err) { WZ.msg = err.message; rerender(); }
+    }
+  });
+  document.addEventListener("input", (e) => {
+    const t = e.target, d = WZ.d; if (D.view !== "setup") return;
+    if (t.id === "wzG") { d.gstin = t.value.toUpperCase(); const g = d.gstin.trim(), m = $("#wzGm"); if (m) m.textContent = !g ? "" : GSTIN_RE.test(g) ? "Looks valid. State code " + g.slice(0, 2) + "." : "This does not look like a GSTIN yet."; }
+    else if (t.id === "wzR") d.tdsRate = t.value; else if (t.id === "wzL") d.tdsLedger = t.value; else if (t.dataset.wzc) d.cfg[t.dataset.wzc] = t.value.trim();
+  });
+  document.addEventListener("change", (e) => { const t = e.target; if (D.view !== "setup") return; if (t.id === "wzT") { WZ.d.addons.tds = t.checked; } else if (t.dataset.wza) { WZ.d.addons[t.dataset.wza] = t.checked; } else if (t.id === "wzL") { const m = $("#wzLm"); if (m) m.innerHTML = t.value.trim() && !S.set.has(t.value.trim()) ? '<span class="dr-c">That ledger is not in this Tally company.</span>' : ""; } else if (t.dataset.wzc) { const sm = t.parentElement.querySelector("small"), v = t.value.trim(); if (sm) { sm.textContent = !v ? "" : S.set.has(v) ? "found in Tally" : "not in Tally"; sm.className = !v || S.set.has(v) ? "" : "dr-c"; } } });
+
+  const VIEWS = { reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors, rules: vRules, setup: vSetup };
 
   /* ---------- inbox: WhatsApp payment photos, bank statements, invoices ---------- */
   const PH = { data: null, cat: "all", st: "new", urls: {}, msg: "" };
@@ -889,6 +1011,7 @@
     if (v === "dev") { paintDev(); banner(""); return; }
     if (v === "approvals") { try { await loadApprovals(); el.innerHTML = vApprovals(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "connect") { try { await loadConnect(); el.innerHTML = vConnect(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
+    if (v === "rules" || v === "setup") { if (v === "setup") WZ.init(); el.innerHTML = VIEWS[v](); banner(""); return; }
     if (v === "team") { try { await loadTeam(); el.innerHTML = vTeam(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "inbox") { try { PH.msg = ""; await loadInbox(); el.innerHTML = vInbox(); banner(""); wireInbox(); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "activity" || v === "todo") { try { if (v === "todo") await loadTodos(); else await refreshQueue(); el.innerHTML = VIEWS[v](); banner(""); } catch (e) { banner(e.message, "bad"); } return; }

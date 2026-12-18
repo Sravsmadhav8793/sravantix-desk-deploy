@@ -231,6 +231,10 @@ class H(http.server.BaseHTTPRequestHandler):
         if not me: return self._send(401, b"Please sign in.")
         if path == "/api/ping": return self._json({"user": me["name"], "role": me["role"], "pc": pc_online()})
         if path == "/api/me": return self._json(me)
+        if path == "/api/profile":   # business type, add-ons, own GSTIN, TDS defaults, bank rules: shared by everyone who signs in
+            r = q("SELECT v FROM settings WHERE k='profile'", one=True)
+            try: return self._json(json.loads(r[0]) if r else {})
+            except Exception: return self._json({})
         if path == "/api/approvals":
             if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only an accountant can see approvals.")
             rows = q("SELECT id,ts,by,meta,status,decided_by,decided_at,note FROM approvals ORDER BY ts DESC LIMIT 80")
@@ -399,6 +403,13 @@ class H(http.server.BaseHTTPRequestHandler):
             audit(me["name"], me["role"], ip, "connector approved", code[:4] + "-****"); return self._json({"ok": True})
         if path == "/api/logout":
             q("DELETE FROM sessions WHERE th=?", (hashlib.sha256(self.headers.get("X-PIN", "").encode()).hexdigest(),)); return self._json({"ok": True})
+        if path == "/api/profile":
+            if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only the owner or an accountant can change company setup.")
+            b = self._jin()
+            if not isinstance(b, dict): return self._send(400, b"Bad profile.")
+            out = {k: b[k] for k in ("v", "setup", "type", "gstin", "addons", "tdsRate", "tdsLedger", "cfg", "rules") if k in b}
+            if len(json.dumps(out)) > 200000: return self._send(400, b"Profile is too large.")
+            q("INSERT OR REPLACE INTO settings(k,v) VALUES('profile',?)", (json.dumps(out),)); audit(me["name"], me["role"], ip, "company setup saved"); return self._json({"ok": True})
         if path == "/api/password":
             b = self._jin() or {}; r = q("SELECT salt,hash FROM users WHERE id=?", (me["id"],), one=True)
             if not hmac.compare_digest(hash_pw(str(b.get("old", "")), r[0]), r[1]): return self._send(403, b"Old password is wrong.")

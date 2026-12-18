@@ -6,7 +6,7 @@
 })(typeof self !== "undefined" ? self : this, function (Core) {
   "use strict";
 
-  const OWN_GSTIN_DEFAULT = "29AAXFM0372Q1Z9";
+  const OWN_GSTIN_DEFAULT = ""; // set per company (setup screen); nothing is built in
   const BUYER_NAMES = /mighty\s*homes/i;
   const GSTIN_RE = /\b(\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z])\b/g;
   const isOwnGstin = (g, own) => !!g && (g === own || g.slice(0, 12) === own.slice(0, 12)); // same state + PAN + entity: tolerant of OCR slips at the end
@@ -135,7 +135,7 @@
   /* ---------- invoice extraction ---------- */
   function extractInvoice(text, opts) {
     opts = opts || {};
-    const own = (opts.ownGstin || OWN_GSTIN_DEFAULT).toUpperCase();
+    const own = String(opts.ownGstin || OWN_GSTIN_DEFAULT || "").toUpperCase();
     const raw = String(text || "").replace(/\r/g, "");
     const lines = raw.split("\n").map((l) => l.replace(/[ \t]+/g, " ").trim()).filter(Boolean);
     const flags = [];
@@ -312,7 +312,7 @@ const SKIP_LINE = /(tax\s*invoice|^invoice$|^original|duplicate|triplicate|for r
   function purchaseVoucher(inv, o) {
     const cfg = Object.assign({ cgstLedger: "CGST", sgstLedger: "SGST", roundOffLedger: "Round Off", localLedger: "Local Purchase", interLedger: "Interstate Purchase" }, o || {});
     const gstin = (inv.gstin || "").toUpperCase();
-    const purchaseLedger = inv.purchaseLedger || (gstin.startsWith("29") ? cfg.localLedger : cfg.interLedger);
+    const purchaseLedger = inv.purchaseLedger || (gstin.startsWith(cfg.stateCode || "29") ? cfg.localLedger : cfg.interLedger);
     const value = round2(inv.total);
     const tdsRate = parseFloat(inv.tdsRate) || 0;
     const tds = tdsRate ? Math.round((inv.taxable * tdsRate) / 100) : 0;
