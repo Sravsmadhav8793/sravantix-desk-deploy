@@ -21,7 +21,7 @@ jobs:
           Copy-Item connector/connector.py build/connector.py
           Copy-Item mobile/server.py build/ad_local_server.py
           Copy-Item cloud/agent.py build/ad_agent.py
-          pyinstaller --onefile --console --name SravantixConnector --paths build build/connector.py
+          pyinstaller --onefile --windowed --name SravantixConnector --paths build build/connector.py
       - name: Publish release
         shell: pwsh
         env:
