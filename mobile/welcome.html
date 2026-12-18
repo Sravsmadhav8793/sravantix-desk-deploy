@@ -95,7 +95,7 @@ footer{padding:30px 0 50px;color:var(--mute);font-size:13px}
 <section id="price"><div class="w"><h2>Pricing</h2><p class="sub">We are in early access, so pricing is set together with the first firms. No card needed to start.</p>
 <div class="price">
 <div class="card"><h3>Starter</h3><p>One company, one owner, up to a few staff.</p><ul><li>Phone entry and approvals</li><li>Bank statement matching</li><li>Duplicate checks</li></ul></div>
-<div class="card hl"><h3>Early access</h3><p>Shape the product with us and get founder pricing.</p><ul><li>Everything in Starter</li><li>Direct support from the builder</li><li>Your feature requests first</li></ul><p style="margin-top:14px"><a class="btn" id="req2" href="/">Sign in to try</a></p></div>
+<div class="card hl"><h3>Early access</h3><p>Shape the product with us and get founder pricing.</p><ul><li>Everything in Starter</li><li>Direct support from the builder</li><li>Your feature requests first</li></ul><p style="margin-top:14px"><a class="btn" id="req2" href="/">Request early access</a></p></div>
 <div class="card"><h3>Firm</h3><p>For a CA or group handling several companies.</p><ul><li>Multiple companies</li><li>Team roles and audit trail</li><li>BOQ module for construction</li></ul></div></div></div></section>
 
 <section class="alt"><div class="w"><h2>Questions</h2><p class="sub"></p>
@@ -105,12 +105,11 @@ footer{padding:30px 0 50px;color:var(--mute);font-size:13px}
 <details><summary>What if my PC or Tally is off?</summary><p>Entries wait in the queue and are sent when Tally is back. The app tells you the PC is offline instead of failing silently.</p></details>
 <details><summary>What do I need?</summary><p>A Windows PC running TallyPrime, a phone or laptop, and a one-time install of the connector.</p></details></div></section>
 
-<footer><div class="w">Sravantix Desk works with TallyPrime. TallyPrime is a trademark of Tally Solutions Pvt. Ltd. Sravantix Desk is an independent product and is not made, endorsed or supported by Tally Solutions.</div></footer>
+<footer><div class="w"><p><a href="https://wa.me/919972378600?text=Hi%2C%20I%20would%20like%20to%20know%20more%20about%20Sravantix%20Desk." target="_blank" rel="noopener">Chat with us on WhatsApp</a></p>Sravantix Desk works with TallyPrime. TallyPrime is a trademark of Tally Solutions Pvt. Ltd. Sravantix Desk is an independent product and is not made, endorsed or supported by Tally Solutions.</div></footer>
 <script>
-// Set a contact address here to turn the "Request early access" button into a mail link.
-var CONTACT_EMAIL="";
-if(CONTACT_EMAIL){var a=document.getElementById("req");a.href="mailto:"+CONTACT_EMAIL+"?subject=Sravantix%20Desk%20early%20access"}
-
+var WA="919972378600",MSG="Hi, I would like early access to Sravantix Desk.";
+var WAURL="https://wa.me/"+WA+"?text="+encodeURIComponent(MSG);
+["req","req2"].forEach(function(id){var a=document.getElementById(id);if(a){a.href=WAURL;a.target="_blank";a.rel="noopener";if(id==="req2")a.textContent="Request early access on WhatsApp"}});
 (function(){
 var inr=function(n){return "₹ "+Math.round(n).toLocaleString("en-IN")};
 var rows=function(a){return a.map(function(r){return '<div class="row"><span>'+r[0]+'</span><b>'+r[1]+'</b></div>'}).join("")};
