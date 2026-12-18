@@ -7,12 +7,36 @@
 <header><b>Sravantix Desk</b><span style="flex:1"></span><button id="theme" aria-label="Switch light or dark" type="button"></button><span id="who" class="dim" hidden></span><button id="logout" class="btn" type="button" hidden style="min-height:34px;padding:4px 10px;margin-right:8px">Sign out</button><span id="pill" class="pill">…</span></header>
 
 <section id="gate" hidden>
-  <h2 id="gateH">Enter PIN</h2>
-  <p class="hint">The 6-digit PIN printed on your PC when the mobile server started (also in <code>mobile\pin.txt</code>).</p>
-  <input id="usr" autocomplete="username" placeholder="User name" hidden>
-  <input id="pin" inputmode="numeric" autocomplete="off" placeholder="PIN" maxlength="12">
-  <button id="pinGo" class="btn primary">Unlock</button><div id="gateMsg" class="msg"></div>
-  <p class="hint" style="margin-top:18px">Sravantix Desk works with TallyPrime. It is not made or endorsed by Tally Solutions. TallyPrime is a trademark of Tally Solutions Private Limited.</p>
+  <div class="gpanel" id="gpanel" hidden>
+    <div class="gbrand"><span class="gmark">S</span> Sravantix Desk</div>
+    <h1>Your TallyPrime books, from any device</h1>
+    <p>Enter vouchers, match bank statements and read reports from your phone or laptop. Everything is posted into TallyPrime on your office PC.</p>
+    <div class="gchips"><span>Entries from your phone</span><span>Bank statement matching</span><span>Approval before posting</span><span>Live reports from TallyPrime</span><span>Roles and a full audit trail</span></div>
+  </div>
+  <div class="gform">
+    <div id="gstep-login">
+      <h2 id="gateH">Enter PIN</h2>
+      <p class="hint">The 6-digit PIN printed on your PC when the mobile server started (also in <code>mobile\pin.txt</code>).</p>
+      <p class="gsub" id="gsub" hidden>Sign in to continue.</p>
+      <input id="usr" autocomplete="username" placeholder="User name" hidden>
+      <input id="pin" inputmode="numeric" autocomplete="off" placeholder="PIN" maxlength="12">
+      <button id="pinGo" class="btn primary">Unlock</button><div id="gateMsg" class="msg"></div>
+      <div id="gor" class="gor" hidden><span>or</span></div><div id="gbtn" class="gbtn"></div>
+    </div>
+    <div id="gstep-phone" hidden>
+      <h2>Add your phone number</h2><p class="gsub">We text a 6-digit code to this number each time you sign in.</p>
+      <input id="phone" inputmode="tel" autocomplete="tel" placeholder="Mobile number, e.g. 98765 43210">
+      <button id="phoneGo" class="btn primary">Send code</button><div class="gline"><a href="#" id="otpBack1">Back to sign in</a></div>
+    </div>
+    <div id="gstep-code" hidden>
+      <h2>Enter the code</h2><p class="gsub" id="codeTo"></p>
+      <input id="otp" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code" maxlength="8">
+      <button id="otpGo" class="btn primary">Verify</button>
+      <div class="gline"><a href="#" id="otpResend">Send the code again</a> · <a href="#" id="otpChange">Change number</a> · <a href="#" id="otpBack2">Back to sign in</a></div>
+    </div>
+    <div id="otpMsg" class="msg"></div>
+    <p class="hint" style="margin-top:18px">Sravantix Desk works with TallyPrime. It is not made or endorsed by Tally Solutions. TallyPrime is a trademark of Tally Solutions Private Limited.</p>
+  </div>
 </section>
 
 <main id="app" hidden>
@@ -85,10 +109,11 @@
   <div id="v-todo" class="view" hidden></div>
   <div id="v-dev" class="view" hidden></div>
   <div id="v-approvals" class="view" hidden></div>
+  <div id="v-connect" class="view" hidden></div>
   <div id="v-team" class="view" hidden></div>
 </main>
 <nav id="tabs" hidden>
-  <button data-v="entry" class="on">Entry</button><button data-v="overview">Overview</button><button data-v="reports">Reports</button><button data-v="daybook">Day Book</button><button data-v="ledgers">Ledgers</button><button data-v="contractors">Contractors</button><button data-v="reminders">Reminders</button><button data-v="bank">Bank Match</button><button data-v="items">Items</button><button data-v="checks">Checks</button><button data-v="activity">Activity</button><button data-v="inbox">Inbox</button><button data-v="approvals" hidden>Approvals</button><button data-v="team" hidden>Team</button><button data-v="dev">Dev</button><button data-v="todo">To-do</button>
+  <button data-v="entry" class="on">Entry</button><button data-v="overview">Overview</button><button data-v="reports">Reports</button><button data-v="daybook">Day Book</button><button data-v="ledgers">Ledgers</button><button data-v="contractors">Contractors</button><button data-v="reminders">Reminders</button><button data-v="bank">Bank Match</button><button data-v="items">Items</button><button data-v="checks">Checks</button><button data-v="activity">Activity</button><button data-v="inbox">Inbox</button><button data-v="approvals" hidden>Approvals</button><button data-v="connect" hidden>Connect</button><button data-v="team" hidden>Team</button><button data-v="dev">Dev</button><button data-v="todo">To-do</button>
 </nav>
 <script src="/core.js"></script><script src="/rules.js"></script><script src="/invoice.js"></script><script src="/reports.js"></script><script src="/entries.js"></script><script src="/m.js"></script>
 </body></html>

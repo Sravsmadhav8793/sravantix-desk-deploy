@@ -32,25 +32,54 @@
     $("#usr").hidden = !S.cloud; $("#pin").type = S.cloud ? "password" : "text"; $("#pin").placeholder = S.cloud ? "Password" : "PIN"; $("#pin").removeAttribute("maxlength");
     $("#gateH").textContent = S.cloud ? "Sign in" : "Enter PIN"; $("#pinGo").textContent = S.cloud ? "Sign in" : "Unlock";
     const hint = $("#gate .hint"); if (hint) hint.hidden = S.cloud;
+    $("#gate").classList.toggle("split", !!S.cloud); $("#gpanel").hidden = !S.cloud; $("#gsub").hidden = !S.cloud; initGoogle();
   }
-  function showGate(msg) { gateMode(); $("#gate").hidden = false; $("#app").hidden = true; $("#tabs").hidden = true; $("#gateMsg").textContent = msg || ""; }
-  async function detectMode() { try { const r = await fetch("/api/mode"); if (r.ok) S.cloud = (await r.json()).mode === "cloud"; } catch {} gateMode(); }
+  function gstep(n) { ["login", "phone", "code"].forEach((k) => ($("#gstep-" + k).hidden = k !== n)); $("#otpMsg").textContent = ""; }
+  function otpStep(kind, masked) { gstep(kind); if (kind === "code") $("#codeTo").textContent = "We sent a 6-digit code to " + masked + ". It works for 5 minutes."; ($(kind === "phone" ? "#phone" : "#otp")).focus(); }
+  async function otpCall(path, body) {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-PIN": S.pin }, body: JSON.stringify(body || {}) }).catch(() => null);
+    if (!r) { $("#otpMsg").textContent = "Cannot reach the server."; return null; }
+    if (!r.ok) { const t = await r.text(); if (r.status === 401 && /sign in/i.test(t) || r.status === 429 && /sign in again/i.test(t)) { S.pin = ""; gstep("login"); $("#gateMsg").textContent = t; } else $("#otpMsg").textContent = t; return null; }
+    return r.json();
+  }
+  $("#phoneGo").onclick = async () => { const j = await otpCall("/api/otp/phone", { phone: $("#phone").value }); if (j) otpStep("code", j.phone); };
+  $("#otpGo").onclick = async () => { const j = await otpCall("/api/otp/verify", { code: $("#otp").value }); if (j) { S.role = j.role; S.user = j.user; ls.set("adm_pin", S.pin); ls.set("adm_role", S.role); ls.set("adm_user", S.user); $("#otp").value = ""; boot(); } };
+  $("#otp").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#otpGo").click(); });
+  $("#phone").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#phoneGo").click(); });
+  $("#otpResend").onclick = async (e) => { e.preventDefault(); const j = await otpCall("/api/otp/resend"); if (j) $("#otpMsg").textContent = "A new code is on its way."; };
+  $("#otpChange").onclick = (e) => { e.preventDefault(); gstep("phone"); };
+  $("#otpBack1").onclick = $("#otpBack2").onclick = (e) => { e.preventDefault(); S.pin = ""; gstep("login"); };
+  async function googleIn(resp) {
+    const r = await fetch("/api/login/google", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ credential: resp.credential }) }).catch(() => null);
+    if (!r) { $("#gateMsg").textContent = "Cannot reach the server."; return; }
+    if (!r.ok) { $("#gateMsg").textContent = await r.text(); return; }
+    const j = await r.json(); S.pin = j.token; S.role = j.role; S.user = j.user; ls.set("adm_pin", S.pin); ls.set("adm_role", S.role); ls.set("adm_user", S.user); boot();
+  }
+  function initGoogle() {
+    if (!S.cloud || !S.google || S.gInit) return;
+    const go = () => { if (!window.google || !google.accounts || !google.accounts.id) return false; google.accounts.id.initialize({ client_id: S.google, callback: googleIn }); google.accounts.id.renderButton($("#gbtn"), { theme: "outline", size: "large", text: "continue_with", shape: "rectangular", width: 320 }); S.gInit = true; $("#gor").hidden = false; return true; };
+    if (!go()) { const sc = document.createElement("script"); sc.src = "https://accounts.google.com/gsi/client"; sc.async = true; sc.onload = go; document.head.appendChild(sc); }
+  }
+  function showGate(msg) { gateMode(); gstep("login"); $("#gate").hidden = false; $("#app").hidden = true; $("#tabs").hidden = true; $("#gateMsg").textContent = msg || ""; }
+  async function detectMode() { try { const r = await fetch("/api/mode"); if (r.ok) { const j = await r.json(); S.cloud = j.mode === "cloud"; S.google = j.google || ""; } } catch {} gateMode(); }
   $("#pinGo").onclick = async () => {
     if (S.cloud) {
       const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: $("#usr").value.trim(), password: $("#pin").value }) }).catch(() => null);
       if (!r) { $("#gateMsg").textContent = "Cannot reach the server."; return; }
       if (!r.ok) { $("#gateMsg").textContent = await r.text(); return; }
-      const j = await r.json(); S.pin = j.token; S.role = j.role; S.user = j.user; ls.set("adm_pin", S.pin); ls.set("adm_role", S.role); ls.set("adm_user", S.user); $("#pin").value = ""; boot(); return;
+      const j = await r.json(); S.pin = j.token; S.role = j.role; S.user = j.user;
+      if (j.otp) { $("#pin").value = ""; otpStep(j.otp, j.phone); return; }
+      ls.set("adm_pin", S.pin); ls.set("adm_role", S.role); ls.set("adm_user", S.user); $("#pin").value = ""; boot(); return;
     }
     S.pin = $("#pin").value.trim(); ls.set("adm_pin", S.pin);
     const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } });
     if (r.ok) boot(); else $("#gateMsg").textContent = r.status === 429 ? "Too many tries. Wait a minute." : "Wrong PIN.";
   };
-  const ROLE_TABS = { viewer: ["entry", "bank", "inbox", "todo", "dev", "approvals", "team"], staff: ["dev", "approvals", "team"], accountant: ["dev", "team"], owner: [] };
+  const ROLE_TABS = { viewer: ["entry", "bank", "inbox", "todo", "dev", "approvals", "team", "connect"], staff: ["dev", "approvals", "team", "connect"], accountant: ["dev", "team", "connect"], owner: [] };
   function applyRole() {
     if (!S.cloud) return;
     const hide = ROLE_TABS[S.role] || [];
-    document.querySelectorAll("#tabs button").forEach((b) => { const v = b.dataset.v; b.hidden = hide.includes(v) || (v === "approvals" && !["owner", "accountant"].includes(S.role)) || (v === "team" && S.role !== "owner"); });
+    document.querySelectorAll("#tabs button").forEach((b) => { const v = b.dataset.v; b.hidden = hide.includes(v) || (v === "approvals" && !["owner", "accountant"].includes(S.role)) || (v === "team" && S.role !== "owner") || (v === "connect" && S.role !== "owner"); });
     $("#who").hidden = false; $("#who").textContent = S.user + " (" + S.role + ")"; $("#logout").hidden = false;
     if (hide.includes("entry") && D.view === "entry") showView("overview");
   }
@@ -489,13 +518,42 @@
   function vTeam() {
     const d = TM.data; if (!d) return '<div class="dim">Loading…</div>';
     const roles = ["owner", "accountant", "staff", "viewer"];
-    const ur = d.users.map((u) => `<div class="rw"><div>${h(u.name)}<small>${u.active ? "active" : "locked"}</small></div><div class="r"><select data-urole="${u.id}">${roles.map((r) => `<option ${r === u.role ? "selected" : ""}>${r}</option>`).join("")}</select> <button class="btn" style="min-height:34px;padding:4px 10px" data-uact="${u.id}|${u.active ? 0 : 1}">${u.active ? "Lock" : "Unlock"}</button> <button class="btn" style="min-height:34px;padding:4px 10px" data-upw="${u.id}">New password</button></div></div>`).join("");
+    const ur = d.users.map((u) => `<div class="rw"><div>${h(u.name)}<small>${u.active ? "active" : "locked"}${u.email ? " · " + h(u.email) : ""}${u.phone ? " · " + h(u.phone) : ""}</small></div><div class="r"><select data-urole="${u.id}">${roles.map((r) => `<option ${r === u.role ? "selected" : ""}>${r}</option>`).join("")}</select> <button class="btn" style="min-height:34px;padding:4px 10px" data-uact="${u.id}|${u.active ? 0 : 1}">${u.active ? "Lock" : "Unlock"}</button> <button class="btn" style="min-height:34px;padding:4px 10px" data-upw="${u.id}">New password</button> <button class="btn" style="min-height:34px;padding:4px 10px" data-uemail="${u.id}">Google e-mail</button> <button class="btn" style="min-height:34px;padding:4px 10px" data-uphone="${u.id}">Phone</button></div></div>`).join("");
     const au = d.audit.slice(0, 60).map((a) => `<div class="rw"><div>${h(a.action)}<small>${h(a.user)}${a.detail ? " · " + h(a.detail) : ""}</small></div><div class="r"><small>${h(when(a.ts))}</small></div></div>`).join("");
     return `<div class="dim">PC link: <b class="${d.pc ? "cr-c" : "dr-c"}">${d.pc ? "online" : "offline"}</b>${d.seen ? " · last seen " + h(when(d.seen)) : ""}</div>${TM.msg ? `<div class="banner ok">${h(TM.msg)}</div>` : ""}
-    <h3>Connect your PC</h3><div class="card" style="padding:12px"><div class="hint">Run this on the PC that has TallyPrime. It asks for this website's address and your owner login, once. Windows may warn because the program is not signed: choose More info, then Run anyway.</div><button id="tmexe" class="btn primary">Download SravantixConnector.exe</button></div>
+    <h3>Sign-in options</h3><div class="card" style="padding:12px"><div class="hint">Google sign-in: paste the OAuth client ID from Google Cloud (Web application, authorised origin = this site's address), then link each person's Google e-mail below. Only linked people can use it.</div><input id="tmg" placeholder="xxxxxxxx.apps.googleusercontent.com" value="${h(d.google || "")}"><button id="tmgs" class="btn">Save Google client ID</button><div class="hint" style="margin-top:8px">Phone codes: <b>${d.otp ? "on" : "off"}</b>${d.otp ? "" : " (turns on when an SMS account is set on the server)"}</div></div>
     <h3>People</h3><div class="card">${ur}</div>
     <h3>Add a person</h3><div class="card" style="padding:12px"><input id="tmn" placeholder="User name"><select id="tmr"><option>staff</option><option>accountant</option><option>viewer</option><option>owner</option></select><input id="tmp" type="password" placeholder="Password (10 or more characters)" autocomplete="new-password"><button id="tmadd" class="btn primary">Add</button></div>
     <h3>Who did what</h3><div class="card">${au || '<div class="rw"><div class="hint">Nothing yet.</div></div>'}</div>`;
+  }
+  const CN = { pc: null, comps: [], err: "" };
+  async function loadConnect() {
+    CN.err = ""; CN.comps = [];
+    const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } }).catch(() => null); CN.pc = r && r.ok ? !!(await r.json()).pc : false; setPill(CN.pc);
+    if (!CN.pc) return;
+    try { CN.comps = C.parseNamed(await api(C.companiesReq()), "COMPANY").map((c) => c.name); } catch (e) { CN.err = e.message; }
+  }
+  function vConnect() {
+    const st = CN.pc ? '<span class="pill on">Connected</span>' : '<span class="pill off">Not connected</span>';
+    const cos = CN.pc ? (CN.comps.length ? CN.comps.map((n) => `<div class="cn-co"><span>${h(n)}</span><span class="pill on">${n === S.company ? "In use" : "Open in TallyPrime"}</span></div>`).join("") : `<div class="hint">${h(CN.err || "TallyPrime is reachable but no company is open.")}</div>`) : '<div class="hint">Connect the PC to see the companies open in TallyPrime.</div>';
+    return `<div class="cn-head"><h2>Connect TallyPrime</h2><p class="cn-sub">Link your office PC so entries and reports flow between this site and TallyPrime.</p></div>
+    <div class="cn-grid">
+      <div class="cn-card"><h3>Set up in three steps</h3>
+        <div class="cn-step"><b>1</b><div>Download the connector and save it on the PC that has TallyPrime.<br><button class="btn primary" data-dl="1" style="margin-top:8px">Download SravantixConnector.exe</button></div></div>
+        <div class="cn-step"><b>2</b><div>Open TallyPrime with your company loaded. In TallyPrime press F1 (Help), then Settings, Connectivity, Client/Server configuration, and set <i>TallyPrime acts as</i> to Both. Keep the port at 9000.</div></div>
+        <div class="cn-step"><b>3</b><div>Run the connector and sign in with the same login you use on this site. This page turns to Connected.</div></div>
+        <div class="hint">Windows may warn that the publisher is unknown, because the program is not signed yet. Choose More info, then Run anyway.</div></div>
+      <div class="cn-card"><div class="cn-state"><h3 style="margin:0">TallyPrime on your PC</h3>${st}</div>
+        <div class="hint" style="margin-bottom:6px">This site reads from TallyPrime:</div>
+        <ul class="cn-list"><li>Ledgers and groups</li><li>Vouchers and the Day Book</li><li>Reports: balances, outstanding, GST</li><li>Stock items</li></ul>
+        <div class="hint" style="margin-bottom:6px">Companies open in TallyPrime</div>${cos}
+        <button class="btn" data-cnre="1" style="margin-top:8px">Check again</button></div>
+    </div>`;
+  }
+  async function downloadConnector(t) {
+    const label = t.textContent; t.disabled = true; t.textContent = "Preparing…";
+    try { const r = await fetch("/api/connector", { headers: { "X-PIN": S.pin } }); if (!r.ok) throw new Error(await r.text()); const u = URL.createObjectURL(await r.blob()); const a = document.createElement("a"); a.href = u; a.download = "SravantixConnector.exe"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); } catch (x) { banner(x.message, "bad"); }
+    t.disabled = false; t.textContent = label;
   }
   async function loadTeam() { TM.data = await apiJ("/api/team"); }
   async function teamAct(path, body, ok) { try { await apiJ(path, body); TM.msg = ok || ""; await loadTeam(); } catch (e) { TM.msg = ""; banner(e.message, "bad"); } $("#v-team").innerHTML = vTeam(); }
@@ -506,7 +564,11 @@
       try { await apiJ(d.ap ? "/api/approvals/approve" : "/api/approvals/reject", { id: d.ap || d.rj, reason }); AP.msg = d.ap ? "Approved and sent to Tally." : "Rejected."; await loadApprovals(); } catch (err) { AP.msg = ""; banner(err.message, "bad"); }
       $("#v-approvals").innerHTML = vApprovals(); refreshQueue();
     }
-    if (t.id === "tmexe") { t.disabled = true; t.textContent = "Preparing…"; try { const r = await fetch("/api/connector", { headers: { "X-PIN": S.pin } }); if (!r.ok) throw new Error(await r.text()); const u = URL.createObjectURL(await r.blob()); const a = document.createElement("a"); a.href = u; a.download = "SravantixConnector.exe"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); } catch (x) { banner(x.message, "bad"); } t.disabled = false; t.textContent = "Download SravantixConnector.exe"; return; }
+    if (d.dl) { downloadConnector(t); return; }
+    if (d.cnre) { try { await loadConnect(); $("#v-connect").innerHTML = vConnect(); } catch (x) { banner(x.message, "bad"); } return; }
+    if (d.uemail) { const u = TM.data.users.find((x) => x.id === +d.uemail), v = prompt("Google e-mail for " + u.name + " (leave empty to remove)", u.email || ""); if (v !== null) teamAct("/api/team/update", { id: u.id, email: v }, "Saved."); }
+    if (d.uphone) { const u = TM.data.users.find((x) => x.id === +d.uphone), v = prompt("Mobile number for " + u.name + " (leave empty to clear; they are signed out)", ""); if (v !== null) teamAct("/api/team/update", { id: u.id, phone: v }, "Saved."); }
+    if (t.id === "tmgs") teamAct("/api/team/google", { client_id: $("#tmg").value }, "Saved. Reload the sign-in page to see the Google button.");
     if (t.id === "tmadd") teamAct("/api/team/add", { name: $("#tmn").value, role: $("#tmr").value, password: $("#tmp").value }, "Person added.");
     if (d.uact) { const [id, a] = d.uact.split("|"); teamAct("/api/team/update", { id: +id, active: a === "1" }, "Saved."); }
     if (d.upw) { const pw = prompt("New password (10 or more characters)"); if (pw) teamAct("/api/team/update", { id: +d.upw, password: pw }, "Password changed. They are signed out."); }
@@ -645,7 +707,7 @@
     if (d.bt !== undefined) { const r = B.rows.find((x) => x.id == d.bt); if (r) r.tdsRate = parseFloat(e.target.value) || 0; }
   });
   document.addEventListener("click", (e) => { const d = e.target.dataset || {}; if (d.bf) { B.filter = d.bf; rerender(); } if (e.target.id === "bkpost") bankPost(); });
-  const VIEWS = { reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, items: vItems, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors };
+  const VIEWS = { reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors };
 
   /* ---------- inbox: WhatsApp payment photos, bank statements, invoices ---------- */
   const PH = { data: null, cat: "all", st: "new", urls: {}, msg: "" };
@@ -750,6 +812,7 @@
     const el = $("#v-" + v); if (!D.ledgers || D.company !== S.company) el.innerHTML = `<div class="dim" style="margin-top:20px">Loading from Tally…</div>`;
     if (v === "dev") { paintDev(); banner(""); return; }
     if (v === "approvals") { try { await loadApprovals(); el.innerHTML = vApprovals(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
+    if (v === "connect") { try { await loadConnect(); el.innerHTML = vConnect(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "team") { try { await loadTeam(); el.innerHTML = vTeam(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "inbox") { try { PH.msg = ""; await loadInbox(); el.innerHTML = vInbox(); banner(""); wireInbox(); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "activity" || v === "todo") { try { if (v === "todo") await loadTodos(); else await refreshQueue(); el.innerHTML = VIEWS[v](); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
@@ -781,7 +844,7 @@
 
   /* icons on the bottom tabs */
   (function () {
-    const P = { approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
+    const P = { connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
     document.querySelectorAll("#tabs button").forEach((b) => { const d = P[b.dataset.v]; if (!d) return; b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg><span>${b.textContent}</span>`; });
   })();
 

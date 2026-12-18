@@ -35,6 +35,75 @@ with DBL:
     CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY, ts REAL, by TEXT, meta TEXT, xml TEXT, status TEXT, decided_by TEXT, decided_at REAL, note TEXT, qid TEXT);
     """)
 
+with DBL:
+    for _ddl in ("ALTER TABLE users ADD COLUMN phone TEXT", "ALTER TABLE users ADD COLUMN phone_ok INTEGER DEFAULT 0", "ALTER TABLE sessions ADD COLUMN ok INTEGER DEFAULT 1"):
+        try: DB.execute(_ddl)
+        except sqlite3.OperationalError: pass
+    try: DB.execute("ALTER TABLE users ADD COLUMN email TEXT")
+    except sqlite3.OperationalError: pass
+    DB.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)")
+    DB.execute("CREATE TABLE IF NOT EXISTS otp(th TEXT PRIMARY KEY, phone TEXT, h TEXT, salt TEXT, exp REAL, tries INTEGER DEFAULT 0, last REAL DEFAULT 0, cnt INTEGER DEFAULT 0, win REAL DEFAULT 0)")
+
+# ----- phone codes (OTP). Off unless an SMS sender is configured: AD_SMS_PROVIDER = twilio | webhook | test -----
+SMS = (os.environ.get("AD_SMS_PROVIDER") or "").strip().lower()
+_need = {"twilio": ("AD_TWILIO_SID", "AD_TWILIO_TOKEN", "AD_TWILIO_FROM"), "webhook": ("AD_SMS_URL",), "test": ()}
+if SMS and (SMS not in _need or not all(os.environ.get(k) for k in _need[SMS])):
+    print("Phone codes stay OFF: AD_SMS_PROVIDER=%s is incomplete (needs %s)." % (SMS, ", ".join(_need.get(SMS, ("twilio, webhook or test",))))); SMS = ""
+OTP_ON = bool(SMS)
+OTP_TTL, OTP_TRIES = 300, 5
+
+def send_sms(to, text):
+    import urllib.request, urllib.parse
+    if SMS == "test":   # for tests only: the code goes to a file on the server, nowhere else
+        open(os.path.join(DATA, "sms-test.log"), "a").write("%s\t%s\n" % (to, text)); return
+    if SMS == "twilio":
+        sid = os.environ["AD_TWILIO_SID"]
+        req = urllib.request.Request("https://api.twilio.com/2010-04-01/Accounts/%s/Messages.json" % sid, data=urllib.parse.urlencode({"To": to, "From": os.environ["AD_TWILIO_FROM"], "Body": text}).encode(), method="POST")
+        req.add_header("Authorization", "Basic " + base64.b64encode(("%s:%s" % (sid, os.environ["AD_TWILIO_TOKEN"])).encode()).decode())
+    else:   # webhook: your own SMS gateway; we POST {"to","text"} as JSON
+        url = os.environ["AD_SMS_URL"]
+        if not url.startswith("https://"): raise ValueError("AD_SMS_URL must be https")
+        req = urllib.request.Request(url, data=json.dumps({"to": to, "text": text}).encode(), method="POST", headers={"Content-Type": "application/json"})
+        if os.environ.get("AD_SMS_TOKEN"): req.add_header("Authorization", "Bearer " + os.environ["AD_SMS_TOKEN"])
+    urllib.request.urlopen(req, timeout=20).read()
+
+def norm_phone(v):
+    v = re.sub(r"[\s\-()]", "", str(v or ""))
+    if re.fullmatch(r"[6-9]\d{9}", v): return "+91" + v
+    if re.fullmatch(r"0?91[6-9]\d{9}", v): return "+91" + v[-10:]
+    return v if re.fullmatch(r"\+\d{8,15}", v) else None
+# ----- Sign in with Google: only for people the owner has linked by e-mail. Nobody is created automatically. -----
+def google_id():
+    r = q("SELECT v FROM settings WHERE k='google_client_id'", one=True)
+    return (r[0] if r and r[0] else os.environ.get("AD_GOOGLE_CLIENT_ID", "")).strip()
+
+def google_email(credential):
+    """Ask Google whether this sign-in token is genuine and meant for OUR client id. Returns the verified e-mail, or None."""
+    import urllib.request, urllib.parse
+    cid = google_id()
+    if not cid or not credential or len(credential) > 4000: return None
+    try:
+        info = json.loads(urllib.request.urlopen("https://oauth2.googleapis.com/tokeninfo?" + urllib.parse.urlencode({"id_token": credential}), timeout=15).read().decode())
+    except Exception: return None
+    if info.get("aud") != cid or info.get("iss") not in ("accounts.google.com", "https://accounts.google.com"): return None
+    if str(info.get("email_verified")).lower() != "true" or float(info.get("exp", 0)) < time.time(): return None
+    return str(info.get("email", "")).strip().lower() or None
+
+def mask_phone(p): return (p[:3] + "*" * max(len(p) - 7, 2) + p[-4:]) if p else ""
+
+def issue_code(th, phone):
+    """Create and send a fresh 6-digit code. Returns None, or a message saying why not."""
+    now = time.time(); r = q("SELECT last,cnt,win FROM otp WHERE th=?", (th,), one=True)
+    last, cnt, win = r if r else (0, 0, now)
+    if now - win > 900: cnt, win = 0, now
+    if now - last < 30: return "Wait 30 seconds before asking for another code."
+    if cnt >= 5: return "Too many codes asked for. Wait 15 minutes."
+    code = "%06d" % secrets.randbelow(1_000_000); salt = secrets.token_hex(8)
+    try: send_sms(phone, "Your Sravantix Desk code is %s. It works for 5 minutes. Do not share it." % code)
+    except Exception as e: audit("?", "", "", "sms failed", str(e)[:120]); return "Could not send the code. Try again in a minute."
+    q("INSERT OR REPLACE INTO otp(th,phone,h,salt,exp,tries,last,cnt,win) VALUES(?,?,?,?,?,0,?,?,?)", (th, phone, hashlib.sha256((salt + code).encode()).hexdigest(), salt, now + OTP_TTL, now, cnt + 1, win))
+    return None
+
 def q(sql, args=(), one=False):
     with DBL:
         cur = DB.execute(sql, args); rows = cur.fetchall()
@@ -120,7 +189,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def _send(self, code, body=b"", ctype="text/plain; charset=utf-8"):
         self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store"); self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY"); self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY"); self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.end_headers(); self.wfile.write(body)
     def _json(self, obj, code=200): self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
     def _body(self, limit):
@@ -131,10 +200,10 @@ class H(http.server.BaseHTTPRequestHandler):
         b = self._body(MAX_JSON)
         try: return json.loads(b.decode("utf-8")) if b else {}
         except Exception: return None
-    def user(self):
+    def user(self, need_ok=True):
         tok = self.headers.get("X-PIN", "")
         if not tok: return None
-        r = q("SELECT u.id,u.name,u.role FROM sessions s JOIN users u ON u.id=s.uid WHERE s.th=? AND s.exp>? AND u.active=1", (hashlib.sha256(tok.encode()).hexdigest(), time.time()), one=True)
+        r = q("SELECT u.id,u.name,u.role FROM sessions s JOIN users u ON u.id=s.uid WHERE s.th=? AND s.exp>? AND u.active=1 AND (s.ok=1 OR ?=0)", (hashlib.sha256(tok.encode()).hexdigest(), time.time(), 1 if need_ok else 0), one=True)
         return {"id": r[0], "name": r[1], "role": r[2]} if r else None
     def agent_ok(self):
         return hmac.compare_digest(self.headers.get("Authorization", "").encode(), ("Bearer " + AGENT_KEY).encode())
@@ -146,7 +215,7 @@ class H(http.server.BaseHTTPRequestHandler):
             f, ct = STATIC[path]
             try: return self._send(200, open(os.path.join(ROOT, f), "rb").read(), ct)
             except OSError: return self._send(404, b"missing file")
-        if path == "/api/mode": return self._json({"mode": "cloud"})
+        if path == "/api/mode": return self._json({"mode": "cloud", "google": google_id()})
         if path == "/agent/poll":
             if not self.agent_ok(): return self._send(401, b"bad key")
             AGENT["seen"] = time.time()
@@ -167,9 +236,9 @@ class H(http.server.BaseHTTPRequestHandler):
             return self._json([{"id": r[0], "at": r[1], "by": r[2], "meta": json.loads(r[3]), "status": r[4], "decided_by": r[5], "decided_at": r[6], "note": r[7]} for r in rows])
         if path == "/api/team":
             if me["role"] != "owner": return self._send(403, b"Owner only.")
-            us = [{"id": r[0], "name": r[1], "role": r[2], "active": bool(r[3])} for r in q("SELECT id,name,role,active FROM users ORDER BY name")]
+            us = [{"id": r[0], "name": r[1], "role": r[2], "active": bool(r[3]), "phone": mask_phone(r[4]) if r[5] else "", "email": r[6] or ""} for r in q("SELECT id,name,role,active,phone,phone_ok,email FROM users ORDER BY name")]
             au = [{"ts": r[0], "user": r[1], "role": r[2], "ip": r[3], "action": r[4], "detail": r[5]} for r in q("SELECT ts,user,role,ip,action,detail FROM audit ORDER BY id DESC LIMIT 120")]
-            return self._json({"users": us, "audit": au, "pc": pc_online(), "seen": AGENT["seen"]})
+            return self._json({"users": us, "audit": au, "pc": pc_online(), "seen": AGENT["seen"], "google": google_id(), "otp": OTP_ON})
         if path == "/api/connector":   # the Windows connector, served from this server (owner only)
             if me["role"] != "owner": return self._send(403, b"Owner only.")
             try: blob = connector_exe()
@@ -188,6 +257,35 @@ class H(http.server.BaseHTTPRequestHandler):
             rej = [{"id": "a-" + r[0], "meta": json.loads(r[1]), "status": "cancelled", "msg": "Rejected by %s%s" % (r[2], (": " + r[3]) if r[3] else ""), "at": r[4]} for r in q("SELECT id,meta,decided_by,note,decided_at FROM approvals WHERE status='rejected' ORDER BY decided_at DESC LIMIT 10")]
             return self._json(pend + rej + items)
         return self._send(code, data, ct or "application/octet-stream")
+
+    def _otp(self, path, me, ip):
+        th = hashlib.sha256(self.headers.get("X-PIN", "").encode()).hexdigest(); b = self._jin() or {}
+        ph = q("SELECT phone,phone_ok FROM users WHERE id=?", (me["id"],), one=True)
+        if path == "/api/otp/phone":
+            if ph and ph[1]: return self._send(403, b"Your number is already set. Ask the owner to change it.")
+            p = norm_phone(b.get("phone"))
+            if not p: return self._send(400, b"Enter a mobile number, for example 98765 43210 or +91 98765 43210.")
+            why = issue_code(th, p)
+            if why: return self._send(429, why.encode())
+            return self._json({"phone": mask_phone(p)})
+        if path == "/api/otp/resend":
+            r = q("SELECT phone FROM otp WHERE th=?", (th,), one=True); p = (ph[0] if ph and ph[1] else None) or (r[0] if r else None)
+            if not p: return self._send(400, b"Enter your phone number first.")
+            why = issue_code(th, p)
+            if why: return self._send(429, why.encode())
+            return self._json({"phone": mask_phone(p)})
+        if path == "/api/otp/verify":
+            r = q("SELECT phone,h,salt,exp,tries FROM otp WHERE th=?", (th,), one=True)
+            if not r: return self._send(400, b"Ask for a code first.")
+            if time.time() > r[3]: q("DELETE FROM otp WHERE th=?", (th,)); return self._send(410, b"That code has expired. Ask for a new one.")
+            code = re.sub(r"\D", "", str(b.get("code", "")))
+            if not hmac.compare_digest(hashlib.sha256((r[2] + code).encode()).hexdigest(), r[1]):
+                if r[4] + 1 >= OTP_TRIES:
+                    q("DELETE FROM otp WHERE th=?", (th,)); q("DELETE FROM sessions WHERE th=?", (th,)); audit(me["name"], me["role"], ip, "phone code failed, signed out"); return self._send(429, b"Too many wrong codes. Please sign in again.")
+                q("UPDATE otp SET tries=tries+1 WHERE th=?", (th,)); audit(me["name"], me["role"], ip, "phone code wrong"); return self._send(401, ("Wrong code. %d tries left." % (OTP_TRIES - r[4] - 1)).encode())
+            q("UPDATE sessions SET ok=1 WHERE th=?", (th,)); q("UPDATE users SET phone=?,phone_ok=1 WHERE id=?", (r[0], me["id"])); q("DELETE FROM otp WHERE th=?", (th,))
+            audit(me["name"], me["role"], ip, "login (phone code ok)"); return self._json({"user": me["name"], "role": me["role"]})
+        return self._send(404, b"not found")
 
     # ----- POST -----
     def do_POST(self):
@@ -214,6 +312,21 @@ class H(http.server.BaseHTTPRequestHandler):
                 audit(name or "?", "", ip, "connector enroll failed"); return self._send(401, b"Wrong owner user or password.")
             with FL: FAILS.pop(key, None)
             audit(r[1], r[2], ip, "connector enrolled"); return self._json({"key": AGENT_KEY})
+        if path == "/api/login/google":
+            b = self._jin() or {}
+            with FL:
+                n, t0 = FAILS.get(("g", ip), (0, 0))
+                if time.time() - t0 > 300: n = 0
+                if n >= 20: return self._send(429, b"Too many tries. Wait 5 minutes.")
+            em = google_email(str(b.get("credential", "")))
+            r = q("SELECT id,name,role,active FROM users WHERE lower(email)=?", (em,), one=True) if em else None
+            if not r or not r[3]:
+                with FL: FAILS[("g", ip)] = (n + 1, time.time())
+                audit(em or "?", "", ip, "google sign-in refused", "not linked to a user" if em else "token not accepted")
+                return self._send(401, b"This Google account is not linked to a Sravantix Desk user. Ask the owner to add your e-mail on the Team tab.")
+            tok = secrets.token_urlsafe(32); q("DELETE FROM sessions WHERE exp<?", (time.time(),))
+            q("INSERT INTO sessions(th,uid,exp,ok) VALUES(?,?,?,1)", (hashlib.sha256(tok.encode()).hexdigest(), r[0], time.time() + SESSION_HOURS * 3600))
+            audit(r[1], r[2], ip, "login (Google)"); return self._json({"token": tok, "user": r[1], "role": r[2]})
         if path == "/api/login":
             b = self._jin() or {}; name = str(b.get("user", "")).strip(); pw = str(b.get("password", ""))
             key = (name.lower(), ip)
@@ -229,9 +342,22 @@ class H(http.server.BaseHTTPRequestHandler):
                 audit(name or "?", "", ip, "login failed"); return self._send(401, b"Wrong user or password.")
             with FL: FAILS.pop(key, None)
             tok = secrets.token_urlsafe(32); q("DELETE FROM sessions WHERE exp<?", (time.time(),))
-            q("INSERT INTO sessions(th,uid,exp) VALUES(?,?,?)", (hashlib.sha256(tok.encode()).hexdigest(), r[0], time.time() + SESSION_HOURS * 3600))
+            th = hashlib.sha256(tok.encode()).hexdigest()
+            q("INSERT INTO sessions(th,uid,exp,ok) VALUES(?,?,?,?)", (th, r[0], time.time() + SESSION_HOURS * 3600, 0 if OTP_ON else 1))
+            if OTP_ON:   # password was right; the session is not usable until the phone code is entered
+                ph = q("SELECT phone,phone_ok FROM users WHERE id=?", (r[0],), one=True)
+                out = {"token": tok, "user": r[1], "role": r[2], "otp": "phone"}
+                if ph and ph[1] and ph[0]:
+                    why = issue_code(th, ph[0])
+                    if why: q("DELETE FROM sessions WHERE th=?", (th,)); return self._send(502, why.encode())
+                    out.update(otp="code", phone=mask_phone(ph[0]))
+                audit(r[1], r[2], ip, "login (password ok, waiting for phone code)"); return self._json(out)
             audit(r[1], r[2], ip, "login"); return self._json({"token": tok, "user": r[1], "role": r[2]})
         if not path.startswith("/api/"): return self._send(404, b"not found")
+        if path.startswith("/api/otp/"):
+            me = self.user(need_ok=False)
+            if not me or not OTP_ON: return self._send(401 if not me else 404, b"Please sign in.")
+            return self._otp(path, me, ip)
         me = self.user()
         if not me: return self._send(401, b"Please sign in.")
         if path == "/api/logout":
@@ -247,6 +373,10 @@ class H(http.server.BaseHTTPRequestHandler):
             b = self._jin() or {}
             try:
                 if path == "/api/team/add": add_user(str(b.get("name", "")).strip(), str(b.get("role", "")), str(b.get("password", ""))); audit(me["name"], me["role"], ip, "user added", "%s (%s)" % (b.get("name"), b.get("role")))
+                elif path == "/api/team/google":
+                    cid = str(b.get("client_id", "")).strip()
+                    if cid and not re.fullmatch(r"[0-9A-Za-z._-]{10,120}\.apps\.googleusercontent\.com", cid): return self._send(400, b"That is not a Google client ID (it ends in .apps.googleusercontent.com).")
+                    q("INSERT OR REPLACE INTO settings(k,v) VALUES('google_client_id',?)", (cid,)); audit(me["name"], me["role"], ip, "google sign-in " + ("set" if cid else "turned off"))
                 elif path == "/api/team/update":
                     r = q("SELECT id,name FROM users WHERE id=?", (int(b.get("id", 0)),), one=True)
                     if not r: return self._send(404, b"no such user")
@@ -255,6 +385,17 @@ class H(http.server.BaseHTTPRequestHandler):
                     if "active" in b:
                         q("UPDATE users SET active=? WHERE id=?", (1 if b["active"] else 0, r[0]))
                         if not b["active"]: q("DELETE FROM sessions WHERE uid=?", (r[0],))
+                    if "email" in b:
+                        em = str(b["email"] or "").strip().lower()
+                        if em and not re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,200}\.[^@\s]{2,20}", em): return self._send(400, b"That does not look like an e-mail address.")
+                        if em and q("SELECT 1 FROM users WHERE lower(email)=? AND id<>?", (em, r[0]), one=True): return self._send(409, b"That e-mail is linked to someone else.")
+                        q("UPDATE users SET email=? WHERE id=?", (em or None, r[0]))
+                    if "phone" in b:
+                        if b["phone"] in ("", None): q("UPDATE users SET phone=NULL,phone_ok=0 WHERE id=?", (r[0],)); q("DELETE FROM sessions WHERE uid=?", (r[0],))
+                        else:
+                            pn = norm_phone(b["phone"])
+                            if not pn: return self._send(400, b"That does not look like a mobile number.")
+                            q("UPDATE users SET phone=?,phone_ok=1 WHERE id=?", (pn, r[0]))
                     if b.get("password"):
                         if len(str(b["password"])) < 10: return self._send(400, b"Password must be at least 10 characters.")
                         s = secrets.token_hex(16); q("UPDATE users SET salt=?,hash=? WHERE id=?", (s, hash_pw(str(b["password"]), s), r[0])); q("DELETE FROM sessions WHERE uid=?", (r[0],))
