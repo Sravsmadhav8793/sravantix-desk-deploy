@@ -357,7 +357,7 @@ const SKIP_LINE = /(tax\s*invoice|^invoice$|^original|duplicate|triplicate|for r
   }
 
   /* ---------- PDF statement: text lines -> transactions ---------- */
-  const MONEY = /^-?\(?\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})\)?(?:\s?(?:cr|dr)\.?)?$/i;
+  const MONEY = /^-?\(?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d{1,2})\)?(?:\s?(?:cr|dr)\.?)?$/i; // 1,23,456.78 or plain 123456.78
   const isMoney = (s) => MONEY.test(String(s).trim());
   const money = (s) => {
     const t = String(s).trim();
@@ -429,7 +429,9 @@ const SKIP_LINE = /(tax\s*invoice|^invoice$|^original|duplicate|triplicate|for r
     const rows = tall || [];
     if (tall) lines = [];
     let header = null, opening = null, prev = null;
-    for (const ln of lines) {
+    const DM = /^\d{1,2}[ -][A-Za-z]{3,9}$/, YR = /^(19|20)\d{2}$/; // some banks print "28 Sep" and put the year on the next line
+    for (let li = 0; li < lines.length; li++) {
+      const ln = lines[li];
       let items = ln.items.filter((i) => String(i.str).trim() !== "");
       if (!items.length) continue;
       if (items.length > 2 && /^\d{1,5}$/.test(items[0].str.trim()) && Core.parseDate(items[1].str.trim()) && /\d[-/.]\d|[A-Za-z]{3}/.test(items[1].str)) items = items.slice(1); // leading serial number column (Sl.No. / SRL NO / S No.)
@@ -442,13 +444,19 @@ const SKIP_LINE = /(tax\s*invoice|^invoice$|^original|duplicate|triplicate|for r
       if (/opening\s*balance|balance\s*b\/?f|brought\s*forward/i.test(text) && items.some((i) => isMoney(i.str))) { opening = money(items.filter((i) => isMoney(i.str)).pop().str); prev = opening; continue; }
       if (/^(page\s*\d+|statement of|closing\s*balance|total\b|grand total|this is a computer|end of statement|\*+)/i.test(text)) continue;
 
-      const date = Core.parseDate(items[0].str.trim()) || (items.length > 1 && /^\d{1,2}$/.test(items[0].str.trim()) && /^[A-Za-z]{3}/.test(items[1].str.trim()) ? Core.parseDate(items[0].str.trim() + " " + items[1].str.trim()) : null); // day and month split into two text items; never glue two dates together
+      let d0 = items[0].str.trim();
+      if (!Core.parseDate(d0) && DM.test(d0) && items.some((i) => isMoney(i.str))) { // year printed on a following line
+        for (let k = li + 1; k <= li + 2 && k < lines.length; k++) { const y = lines[k].items.filter((i) => String(i.str).trim() !== "").slice(0, 2).find((i) => YR.test(i.str.trim())); if (y) { d0 += " " + y.str.trim(); break; } }
+      }
+      const date = Core.parseDate(d0) || (items.length > 1 && /^\d{1,2}$/.test(items[0].str.trim()) && /^[A-Za-z]{3}/.test(items[1].str.trim()) ? Core.parseDate(items[0].str.trim() + " " + items[1].str.trim()) : null); // day and month split into two text items; never glue two dates together
       if (!date) { // continuation of the previous narration
-        if (rows.length && !items.some((i) => isMoney(i.str)) && !/^(sl|s\.?no|particulars|narration)\b/i.test(text)) rows[rows.length - 1].narr = (rows[rows.length - 1].narr + " " + text).replace(/\s+/g, " ").trim();
+        items = items.filter((i, k) => !(k < 2 && YR.test(i.str.trim()))); if (!items.length) continue; // year printed on its own under a day-month date
+        const ctext = items.map((i) => i.str.trim()).join(" ");
+        if (rows.length && !items.some((i) => isMoney(i.str)) && !/^(sl|s\.?no|particulars|narration)\b/i.test(text)) rows[rows.length - 1].narr = (rows[rows.length - 1].narr + " " + ctext).replace(/\s+/g, " ").trim();
         continue;
       }
       let idx = 1;
-      if (items[idx] && Core.parseDate(items[idx].str.trim()) && !isMoney(items[idx].str)) idx++; // value date
+      if (items[idx] && (Core.parseDate(items[idx].str.trim()) || DM.test(items[idx].str.trim())) && !isMoney(items[idx].str)) idx++; // value date
       const mi = items.map((it, k) => (isMoney(it.str) && k >= idx ? k : -1)).filter((k) => k >= 0);
       if (!mi.length) { rows.push({ date, narr: items.slice(idx).map((i) => i.str.trim()).join(" "), ref: "", dr: 0, cr: 0, bal: null, partial: true }); continue; }
       const firstMoney = mi[0];
@@ -464,8 +472,10 @@ const SKIP_LINE = /(tax\s*invoice|^invoice$|^original|duplicate|triplicate|for r
         bal = money(mons[mons.length - 1].str);
         amt = Math.abs(money(mons[mons.length - 2].str));
         if (mons.length >= 3) { // both debit and credit columns printed (one is zero)
-          const a = Math.abs(money(mons[mons.length - 3].str)), b = amt;
-          if (a && !b) { amt = a; dir = "dr"; } else if (b && !a) dir = "cr";
+          const ra = money(mons[mons.length - 3].str), rb = money(mons[mons.length - 2].str), a = Math.abs(ra), b = amt;
+          if (ra < 0 && !rb) { amt = a; dir = "cr"; }          // a negative withdrawal is a refund / ATM reversal
+          else if (rb < 0 && !ra) { amt = b; dir = "dr"; }     // a negative deposit is a returned credit
+          else if (a && !b) { amt = a; dir = "dr"; } else if (b && !a) dir = "cr";
         }
         if (!dir && prev !== null) {
           const delta = round2(bal - prev);
@@ -479,9 +489,27 @@ const SKIP_LINE = /(tax\s*invoice|^invoice$|^original|duplicate|triplicate|for r
       let ambiguous = false;
       if (!dir) { dir = /\bCR\b|CREDIT|DEPOSIT|RECEIVED|\bBY\b/i.test(narr) && !/\bDR\b|DEBIT/i.test(narr) ? "cr" : "dr"; ambiguous = true; }
       const balOk = bal === null || prev === null ? null : Math.abs(round2(prev + (dir === "cr" ? amt : -amt)) - bal) < 0.015;
-      rows.push({ date, narr, ref: "", dr: dir === "dr" ? amt : 0, cr: dir === "cr" ? amt : 0, bal, balOk, ambiguous });
+      let colDir = ""; if (header && header.dr !== undefined && header.cr !== undefined) { const c = mons[mons.length >= 2 ? mons.length - 2 : 0]; const cx = c.x + c.w / 2; colDir = Math.abs(cx - header.dr) <= Math.abs(cx - header.cr) ? "dr" : "cr"; }
+      rows.push({ date, narr, ref: "", dr: dir === "dr" ? amt : 0, cr: dir === "cr" ? amt : 0, bal, balOk, ambiguous, _amt: amt, _col: colDir });
       if (bal !== null) prev = bal;
     }
+    /* Some banks list the newest line first (SBI online, Canara). The running balance then reads the other way round:
+       a line's effect is its own balance minus the balance of the line printed after it. */
+    if (!tall && rows.length > 3) {
+      let down = 0, up = 0; for (let i = 1; i < rows.length; i++) { if (rows[i].date < rows[i - 1].date) down++; else if (rows[i].date > rows[i - 1].date) up++; }
+      if (down > up * 1.5 && rows.filter((r) => r.bal !== null).length > rows.length * 0.8) {
+        for (let i = 0; i < rows.length; i++) {
+          const r = rows[i], nx = rows[i + 1], a = r._amt;
+          if (nx && r.bal !== null && nx.bal !== null) {
+            const d = round2(r.bal - nx.bal);
+            if (Math.abs(d - a) < 0.015) { r.cr = a; r.dr = 0; r.balOk = true; r.ambiguous = false; }
+            else if (Math.abs(d + a) < 0.015) { r.dr = a; r.cr = 0; r.balOk = true; r.ambiguous = false; }
+            else { r.balOk = false; if (r._col) { r.dr = r._col === "dr" ? a : 0; r.cr = r._col === "cr" ? a : 0; } }
+          } else { r.balOk = null; if (r._col) { r.dr = r._col === "dr" ? a : 0; r.cr = r._col === "cr" ? a : 0; r.ambiguous = false; } }
+        }
+      }
+    }
+    rows.forEach((r) => { delete r._amt; delete r._col; });
     const seen = {};
     return rows.filter((r) => !r.partial && (r.dr || r.cr)).map((r, i) => {
       const note = r.balOk === false ? "balance check failed" : r.ambiguous ? "check Dr/Cr direction" : "";
