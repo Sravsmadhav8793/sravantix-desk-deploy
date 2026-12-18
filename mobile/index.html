@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1b5fa8"><script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("adm_theme")||"\"light\"")}catch(e){}</script><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon.png">
+<title>Sravantix Desk Entry</title><link rel="stylesheet" href="/m.css"></head>
+<body>
+<header><b>Sravantix Desk</b><span style="flex:1"></span><button id="theme" aria-label="Switch light or dark" type="button"></button><span id="who" class="dim" hidden></span><button id="logout" class="btn" type="button" hidden style="min-height:34px;padding:4px 10px;margin-right:8px">Sign out</button><span id="pill" class="pill">…</span></header>
+
+<section id="gate" hidden>
+  <h2 id="gateH">Enter PIN</h2>
+  <p class="hint">The 6-digit PIN printed on your PC when the mobile server started (also in <code>mobile\pin.txt</code>).</p>
+  <input id="usr" autocomplete="username" placeholder="User name" hidden>
+  <input id="pin" inputmode="numeric" autocomplete="off" placeholder="PIN" maxlength="12">
+  <button id="pinGo" class="btn primary">Unlock</button><div id="gateMsg" class="msg"></div>
+  <p class="hint" style="margin-top:18px">Sravantix Desk works with TallyPrime. It is not made or endorsed by Tally Solutions. TallyPrime is a trademark of Tally Solutions Private Limited.</p>
+</section>
+
+<main id="app" hidden>
+  <div id="banner" class="banner" hidden></div>
+  <div class="row2">
+    <label>Company<select id="company"></select></label>
+    <label class="dry"><input type="checkbox" id="dry" checked> Dry run</label>
+  </div>
+
+  <div id="v-entry" class="view">
+  <div class="seg" id="types">
+    <button data-t="Payment" class="on">Payment</button><button data-t="Receipt">Receipt</button><button data-t="Contra">Contra</button><button data-t="Journal">Journal</button><button data-t="Sales">Sales</button><button data-t="Purchase">Purchase</button>
+  </div>
+
+  <form id="f" autocomplete="off">
+    <label>Date<input type="date" id="date" required></label>
+
+    <div id="bankBox"><label><span id="bankLbl">Bank / cash ledger</span><select id="bank"></select></label></div>
+
+    <div class="pick"><label><span id="partyLbl">Paid to (ledger)</span><input id="party" placeholder="Type to search ledgers" autocapitalize="off"></label>
+      <div id="chips" class="chips"></div><ul id="sugg" class="sugg" hidden></ul></div>
+
+    <div class="pick" id="otherBox" hidden><label><span id="otherLbl">Credit ledger</span><input id="other" placeholder="Type to search ledgers" autocapitalize="off"></label><ul id="sugg2" class="sugg" hidden></ul></div>
+
+    <div id="invBox" hidden>
+      <div class="pick"><label><span id="invLedLbl">Sales ledger</span><input id="invLed" autocapitalize="off"></label><ul id="sugg3" class="sugg" hidden></ul></div>
+      <div class="row2"><label>Taxable amount ₹<input id="taxable" inputmode="decimal" placeholder="0.00"></label><label>GST %<select id="rate"><option>0</option><option>5</option><option selected>18</option><option>12</option><option>28</option><option>1</option></select></label></div>
+      <label id="gstinBox">Supplier GSTIN<input id="gstin" autocapitalize="characters" maxlength="15" placeholder="29..."></label>
+      <label class="chk"><input type="checkbox" id="inter"> Interstate (IGST)</label>
+      <label>Invoice total ₹ (only if different)<input id="invTotal" inputmode="decimal" placeholder="auto"></label>
+      <label id="ptdsBox">TDS % (contractor bill, optional)<input id="ptds" inputmode="decimal" placeholder="e.g. 1 or 2"></label>
+      <div class="hint" id="invCalc"></div>
+    </div>
+    <label id="amtBox">Amount ₹<input id="amount" inputmode="decimal" placeholder="0.00"></label>
+    <label>UTR / reference<input id="ref" placeholder="optional, used to stop duplicates" autocapitalize="characters"></label>
+    <label>Narration<input id="narr" placeholder="e.g. NEFT to Masud Rana"></label>
+
+    <div id="tdsBox" class="tds">
+      <label class="chk"><input type="checkbox" id="tdsOn"> Contractor: amount is NET of TDS</label>
+      <div id="tdsFields" hidden>
+        <div class="row2"><label>TDS %<input id="tdsRate" inputmode="decimal" value="1"></label><label>TDS ledger<input id="tdsLedger" value="TDS on Ind/Huf  Contractors"></label></div>
+        <div class="hint" id="tdsCalc"></div>
+      </div>
+    </div>
+
+    <button type="submit" class="btn primary big">Review entry</button>
+  </form>
+
+  <div id="review" class="review" hidden>
+    <h3>Check before posting</h3>
+    <div id="rvLines"></div><div id="rvWarn"></div>
+    <div class="row2"><button id="rvBack" class="btn">Edit</button><button id="rvPost" class="btn primary">Post to Tally</button></div>
+  </div>
+
+  <details class="card" id="cfgBox"><summary style="padding:10px 0;color:var(--mute)">Invoice ledger names</summary><div id="cfgFields"></div><div class="hint" style="padding-bottom:8px">Must match your Tally ledger names exactly.</div></details>
+  <h3>Recent entries</h3><div id="log" class="log"></div>
+  </div>
+
+  <div id="v-overview" class="view" hidden></div>
+  <div id="v-reports" class="view" hidden></div>
+  <div id="v-daybook" class="view" hidden></div>
+  <div id="v-ledgers" class="view" hidden></div>
+  <div id="v-contractors" class="view" hidden></div>
+  <div id="v-bank" class="view" hidden></div>
+  <div id="v-items" class="view" hidden></div>
+  <div id="v-checks" class="view" hidden></div>
+  <div id="v-activity" class="view" hidden></div>
+  <div id="v-reminders" class="view" hidden></div>
+  <div id="v-inbox" class="view" hidden></div>
+  <div id="v-todo" class="view" hidden></div>
+  <div id="v-dev" class="view" hidden></div>
+  <div id="v-approvals" class="view" hidden></div>
+  <div id="v-team" class="view" hidden></div>
+</main>
+<nav id="tabs" hidden>
+  <button data-v="entry" class="on">Entry</button><button data-v="overview">Overview</button><button data-v="reports">Reports</button><button data-v="daybook">Day Book</button><button data-v="ledgers">Ledgers</button><button data-v="contractors">Contractors</button><button data-v="reminders">Reminders</button><button data-v="bank">Bank Match</button><button data-v="items">Items</button><button data-v="checks">Checks</button><button data-v="activity">Activity</button><button data-v="inbox">Inbox</button><button data-v="approvals" hidden>Approvals</button><button data-v="team" hidden>Team</button><button data-v="dev">Dev</button><button data-v="todo">To-do</button>
+</nav>
+<script src="/core.js"></script><script src="/rules.js"></script><script src="/invoice.js"></script><script src="/reports.js"></script><script src="/entries.js"></script><script src="/m.js"></script>
+</body></html>

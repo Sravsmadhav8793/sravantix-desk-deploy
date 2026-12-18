@@ -1,0 +1,793 @@
+(() => {
+  "use strict";
+  const C = window.Core;
+  const $ = (s) => document.querySelector(s);
+  const h = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const inr = (n) => "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const ls = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+
+  const S = { cfg: Object.assign({}, window.Entries.DEFAULTS, (() => { try { return JSON.parse(localStorage.getItem("adm_cfg") || "{}"); } catch { return {}; } })()), pin: ls.get("adm_pin", ""), type: "Payment", company: ls.get("adm_company", ""), ledgers: [], set: new Set(), banks: [], pending: null,
+    cloud: false, role: ls.get("adm_role", ""), user: ls.get("adm_user", ""), dry: ls.get("adm_dry", true), log: ls.get("adm_log", []), localRefs: ls.get("adm_refs", {}) };
+
+  /* ---------- transport (through the PC relay) ---------- */
+  class Offline extends Error {}
+  async function api(xml) {
+    let res;
+    try { res = await fetch("/api/tally", { method: "POST", headers: { "Content-Type": "text/xml; charset=utf-8", "X-PIN": S.pin }, body: xml }); }
+    catch { setPill(false); throw new Offline("Cannot reach the PC. Is the mobile server running and are you on the same Wi-Fi?"); }
+    if (res.status === 401) { showGate(S.cloud ? "Please sign in again." : "Wrong PIN."); throw new Error(S.cloud ? "Please sign in again." : "Wrong PIN"); }
+    if (res.status === 429) throw new Error("Too many wrong PINs. Wait a minute.");
+    if (res.status === 403 && S.cloud) throw new Error(await res.text());
+    if (!res.ok) { const t = await res.text(); setPill(false); throw new Offline(t || "Tally relay error " + res.status); }
+    setPill(true);
+    const buf = new Uint8Array(await res.arrayBuffer());
+    const u16 = buf.length > 1 && ((buf[0] === 0xff && buf[1] === 0xfe) || (buf[1] === 0 && buf[0] !== 0));
+    return new TextDecoder(u16 ? "utf-16le" : "utf-8").decode(buf);
+  }
+  function setPill(on) { const p = $("#pill"); p.textContent = on ? "Tally connected" : "Not connected"; p.className = "pill " + (on ? "on" : "off"); }
+  function banner(msg, kind) { const b = $("#banner"); b.hidden = !msg; b.textContent = msg || ""; b.className = "banner " + (kind || ""); }
+
+  /* ---------- PIN gate / boot ---------- */
+  function gateMode() {
+    $("#usr").hidden = !S.cloud; $("#pin").type = S.cloud ? "password" : "text"; $("#pin").placeholder = S.cloud ? "Password" : "PIN"; $("#pin").removeAttribute("maxlength");
+    $("#gateH").textContent = S.cloud ? "Sign in" : "Enter PIN"; $("#pinGo").textContent = S.cloud ? "Sign in" : "Unlock";
+    const hint = $("#gate .hint"); if (hint) hint.hidden = S.cloud;
+  }
+  function showGate(msg) { gateMode(); $("#gate").hidden = false; $("#app").hidden = true; $("#tabs").hidden = true; $("#gateMsg").textContent = msg || ""; }
+  async function detectMode() { try { const r = await fetch("/api/mode"); if (r.ok) S.cloud = (await r.json()).mode === "cloud"; } catch {} gateMode(); }
+  $("#pinGo").onclick = async () => {
+    if (S.cloud) {
+      const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user: $("#usr").value.trim(), password: $("#pin").value }) }).catch(() => null);
+      if (!r) { $("#gateMsg").textContent = "Cannot reach the server."; return; }
+      if (!r.ok) { $("#gateMsg").textContent = await r.text(); return; }
+      const j = await r.json(); S.pin = j.token; S.role = j.role; S.user = j.user; ls.set("adm_pin", S.pin); ls.set("adm_role", S.role); ls.set("adm_user", S.user); $("#pin").value = ""; boot(); return;
+    }
+    S.pin = $("#pin").value.trim(); ls.set("adm_pin", S.pin);
+    const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } });
+    if (r.ok) boot(); else $("#gateMsg").textContent = r.status === 429 ? "Too many tries. Wait a minute." : "Wrong PIN.";
+  };
+  const ROLE_TABS = { viewer: ["entry", "bank", "inbox", "todo", "dev", "approvals", "team"], staff: ["dev", "approvals", "team"], accountant: ["dev", "team"], owner: [] };
+  function applyRole() {
+    if (!S.cloud) return;
+    const hide = ROLE_TABS[S.role] || [];
+    document.querySelectorAll("#tabs button").forEach((b) => { const v = b.dataset.v; b.hidden = hide.includes(v) || (v === "approvals" && !["owner", "accountant"].includes(S.role)) || (v === "team" && S.role !== "owner"); });
+    $("#who").hidden = false; $("#who").textContent = S.user + " (" + S.role + ")"; $("#logout").hidden = false;
+    if (hide.includes("entry") && D.view === "entry") showView("overview");
+  }
+  $("#logout").onclick = async () => { try { await fetch("/api/logout", { method: "POST", headers: { "X-PIN": S.pin } }); } catch {} S.pin = ""; ls.set("adm_pin", ""); $("#who").hidden = true; $("#logout").hidden = true; showGate(""); };
+  async function boot() {
+    const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } }).catch(() => null);
+    if (!r) { showGate(S.cloud ? "Cannot reach the server." : "Cannot reach the PC."); return; }
+    if (!r.ok) return showGate(S.cloud ? (S.pin ? "Please sign in again." : "") : S.pin ? "Wrong PIN." : "");
+    if (S.cloud) { try { const j = await r.json(); S.role = j.role; S.user = j.user; setPill(!!j.pc); } catch {} }
+    $("#gate").hidden = true; $("#app").hidden = false; $("#tabs").hidden = false;
+    $("#dry").checked = S.dry; applyRole();
+    try {
+      const comps = C.parseNamed(await api(C.companiesReq()), "COMPANY").map((c) => c.name);
+      if (!comps.length) { banner("TallyPrime answered but no company is open. Open the company in Tally.", "bad"); return; }
+      if (!comps.includes(S.company)) S.company = comps[0];
+      $("#company").innerHTML = comps.map((n) => `<option ${n === S.company ? "selected" : ""}>${h(n)}</option>`).join("");
+      await loadLedgers(); refreshQueue();
+    } catch (e) { banner(e.message, "bad"); }
+  }
+  async function loadLedgers() {
+    S.ledgers = C.parseNamed(await api(C.ledgersReq(S.company)), "LEDGER");
+    S.set = new Set(S.ledgers.map((l) => l.name));
+    S.banks = S.ledgers.filter((l) => /bank|overdraft|od a\/c|cash/i.test(l.parent));
+    const list = (S.banks.length ? S.banks : S.ledgers).map((l) => l.name);
+    const last = ls.get("adm_bank", "");
+    $("#bank").innerHTML = list.map((n) => `<option ${n === last ? "selected" : ""}>${h(n)}</option>`).join("");
+    banner("");
+    renderChips(); renderLog();
+  }
+  $("#company").onchange = async (e) => { S.company = e.target.value; ls.set("adm_company", S.company); if (window.__resetData) window.__resetData(); try { await loadLedgers(); } catch (err) { banner(err.message, "bad"); } };
+  $("#dry").onchange = (e) => { S.dry = e.target.checked; ls.set("adm_dry", S.dry); };
+  $("#bank").onchange = (e) => ls.set("adm_bank", e.target.value);
+
+  /* ---------- type switching ---------- */
+  const LBL = { Sales: ["", "Customer (ledger)"], Purchase: ["", "Supplier (ledger)"], Payment: ["Bank / cash ledger (money out)", "Paid to (ledger)"], Receipt: ["Bank / cash ledger (money in)", "Received from (ledger)"], Contra: ["From (money goes out of)", "To (money goes into)"], Journal: ["", "Debit ledger"] };
+  function setType(t) {
+    S.type = t;
+    document.querySelectorAll("#types button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
+    const inv = t === "Sales" || t === "Purchase";
+    $("#bankBox").hidden = t === "Journal" || inv; $("#otherBox").hidden = t !== "Journal"; $("#tdsBox").hidden = t !== "Payment";
+    $("#invBox").hidden = !inv; $("#amtBox").hidden = inv; $("#gstinBox").hidden = t !== "Purchase"; $("#ptdsBox").hidden = t !== "Purchase";
+    $("#invLedLbl").textContent = t === "Sales" ? "Sales ledger" : "Purchase ledger (blank = automatic)";
+    $("#invLed").placeholder = t === "Sales" ? S.cfg.salesLedger : "Local / Interstate Purchase";
+    $("#invLed").value = t === "Sales" ? S.cfg.salesLedger : "";
+    $("#ref").previousSibling && ($("#ref").parentElement.firstChild.textContent = inv ? "Invoice number" : "UTR / reference");
+    invCalc();
+    $("#bankLbl").textContent = LBL[t][0]; $("#partyLbl").textContent = LBL[t][1];
+    renderChips();
+  }
+  $("#types").onclick = (e) => { if (e.target.dataset.t) setType(e.target.dataset.t); };
+
+  /* ---------- ledger search ---------- */
+  function attachPick(input, ul) {
+    const show = () => {
+      const q = input.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      if (!q.length) { ul.hidden = true; return; }
+      const hits = S.ledgers.filter((l) => q.every((w) => (l.name + " " + l.parent).toLowerCase().includes(w))).slice(0, 25);
+      ul.innerHTML = hits.map((l) => `<li data-v="${h(l.name)}">${h(l.name)}<small>${h(l.parent)}</small></li>`).join("") || `<li>No ledger matches. Ledgers must already exist in Tally.</li>`;
+      ul.hidden = false;
+    };
+    input.addEventListener("input", show); input.addEventListener("focus", show);
+    ul.addEventListener("pointerdown", (e) => { const li = e.target.closest("li[data-v]"); if (li) { e.preventDefault(); input.value = li.dataset.v; ul.hidden = true; input.dispatchEvent(new Event("change")); } });
+    input.addEventListener("blur", () => setTimeout(() => (ul.hidden = true), 150));
+  }
+  attachPick($("#party"), $("#sugg")); attachPick($("#other"), $("#sugg2")); attachPick($("#invLed"), $("#sugg3"));
+  function invCalc() {
+    const t = S.type; if (t !== "Sales" && t !== "Purchase") return;
+    const tx = parseFloat($("#taxable").value), rate = parseFloat($("#rate").value) || 0;
+    if (!(tx > 0)) { $("#invCalc").textContent = ""; return; }
+    const g = (t === "Purchase" ? (($("#gstin").value.trim() ? !window.Entries.isIntra($("#gstin").value) : $("#inter").checked)) : $("#inter").checked);
+    if (t === "Purchase" && $("#gstin").value.trim()) $("#inter").checked = g;
+    const s = window.Entries.gstSplit(tx, rate, g);
+    $("#invCalc").textContent = g ? `IGST ${inr(s.igst)} · Invoice total ${inr(tx + s.tax)}` : `CGST ${inr(s.cgst)} + SGST ${inr(s.sgst)} · Invoice total ${inr(tx + s.tax)}`;
+  }
+  ["#taxable", "#rate", "#gstin", "#inter"].forEach((x) => $(x).addEventListener("input", invCalc));
+  (function cfgUi() {
+    const box = $("#cfgFields"), lab = { salesLedger: "Sales ledger (default)", outCgst: "Output CGST ledger", outSgst: "Output SGST ledger", outIgst: "Output IGST ledger", cgstLedger: "Purchase CGST ledger", sgstLedger: "Purchase SGST ledger", roundOffLedger: "Round off ledger", localLedger: "Local purchase ledger", interLedger: "Interstate purchase ledger", tdsLedger: "TDS ledger (purchase bills)" };
+    box.innerHTML = Object.keys(lab).map((k) => `<label>${lab[k]}<input data-cfg="${k}" value="${h(S.cfg[k])}"></label>`).join("");
+    box.addEventListener("change", (e) => { const k = e.target.dataset.cfg; if (!k) return; S.cfg[k] = e.target.value.trim() || window.Entries.DEFAULTS[k]; ls.set("adm_cfg", S.cfg); });
+  })();
+
+  function renderChips() {
+    const cnt = {};
+    (Q.list || []).filter((l) => l.status === "done" && l.meta && l.meta.type === S.type && l.meta.party).forEach((l) => { cnt[l.meta.party] = (cnt[l.meta.party] || 0) + 1; });
+    const top = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 6).map((x) => x[0]).filter((n) => S.set.has(n));
+    $("#chips").innerHTML = top.map((n) => `<button type="button" data-v="${h(n)}">${h(n)}</button>`).join("");
+  }
+  $("#chips").onclick = (e) => { if (e.target.dataset.v) { $("#party").value = e.target.dataset.v; updateTds(); } };
+
+  /* ---------- TDS helper ---------- */
+  function updateTds() {
+    const on = $("#tdsOn").checked && S.type === "Payment";
+    $("#tdsFields").hidden = !on;
+    const net = parseFloat($("#amount").value), rate = parseFloat($("#tdsRate").value);
+    $("#tdsCalc").textContent = on && net > 0 && rate > 0 ? (() => { const { gross, tds } = C.tdsFor(Math.round(net), rate); return `Gross ${inr(gross)}, TDS ${inr(tds)}, you pay ${inr(net)}`; })() : "";
+  }
+  ["#tdsOn", "#amount", "#tdsRate"].forEach((s) => $(s).addEventListener("input", updateTds));
+
+  /* ---------- build + review ---------- */
+  function build() {
+    const t = S.type, date = $("#date").value, amt = Math.round(parseFloat($("#amount").value) * 100) / 100;
+    const party = $("#party").value.trim(), ref = $("#ref").value.trim(), narr = $("#narr").value.trim();
+    if (!date) throw new Error("Pick the date.");
+    if (!party) throw new Error("Choose the ledger.");
+    if (t !== "Sales" && t !== "Purchase" && !(amt > 0)) throw new Error("Enter the amount.");
+    if (t === "Sales" || t === "Purchase") {
+      const taxable = Math.round(parseFloat($("#taxable").value) * 100) / 100, rate = parseFloat($("#rate").value) || 0, total = parseFloat($("#invTotal").value) || 0, inv = $("#ref").value.trim();
+      if (!(taxable > 0)) throw new Error("Enter the taxable amount.");
+      if (!inv) throw new Error("Enter the invoice number.");
+      const o = { date, party, taxable, rate, invoiceNo: inv, total, narration: $("#narr").value.trim(), inter: $("#inter").checked, purchaseLedger: $("#invLed").value.trim(), salesLedger: $("#invLed").value.trim() };
+      if (t === "Purchase") { const g = $("#gstin").value.trim().toUpperCase(); if (g && !/^\d{2}[A-Z0-9]{13}$/.test(g)) throw new Error("GSTIN should be 15 characters."); if (g) { o.gstin = g; o.inter = !window.Entries.isIntra(g) ? true : $("#inter").checked; } o.tdsRate = parseFloat($("#ptds").value) || 0; }
+      const v = t === "Sales" ? window.Entries.salesVoucher(o, S.cfg) : window.Entries.purchaseVoucher(o, S.cfg);
+      return { vouchers: [v], party, ref: v.reference, amt: v.total, bank: "", invoice: true };
+    }
+    let lines;
+    if (t === "Journal") {
+      const cr = $("#other").value.trim(); if (!cr) throw new Error("Choose the credit ledger.");
+      lines = [{ ledger: party, drCr: "dr", amount: amt }, { ledger: cr, drCr: "cr", amount: amt }];
+    } else {
+      const bank = $("#bank").value; if (!bank) throw new Error("Choose the bank ledger.");
+      if (t === "Receipt") lines = [{ ledger: party, drCr: "cr", amount: amt }, { ledger: bank, drCr: "dr", amount: amt }];
+      else lines = [{ ledger: party, drCr: "dr", amount: amt }, { ledger: bank, drCr: "cr", amount: amt }];
+    }
+    const vouchers = [{ type: t, date, reference: ref, narration: narr || `${t} via phone`, lines }];
+    if (t === "Payment" && $("#tdsOn").checked) {
+      const rate = parseFloat($("#tdsRate").value), tl = $("#tdsLedger").value.trim();
+      if (!(rate > 0 && rate < 100)) throw new Error("Enter a TDS rate between 0 and 100.");
+      if (!tl) throw new Error("Enter the TDS ledger.");
+      const { tds } = C.tdsFor(Math.round(amt), rate);
+      vouchers.push({ type: "Journal", date, reference: ref ? "TDS-" + ref : "", narration: `TDS @${rate}% on ${narr || "payment"}`.slice(0, 240), lines: [{ ledger: party, drCr: "dr", amount: tds }, { ledger: tl, drCr: "cr", amount: tds }] });
+    }
+    return { vouchers, party, ref, amt, bank: t === "Journal" ? "" : $("#bank").value };
+  }
+  const dayShift = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+
+  $("#f").addEventListener("submit", async (e) => {
+    e.preventDefault(); banner("");
+    try {
+      const p = build();
+      const missing = [...new Set(p.vouchers.flatMap((v) => v.lines.map((l) => l.ledger)))].filter((n) => !S.set.has(n));
+      let warn = "", block = missing.length ? `Not in Tally: ${missing.join(", ")}. Create the ledger in Tally first.` : "";
+      if (!block) {
+        const date = p.vouchers[0].date;
+        let tv = []; try { tv = C.parseVouchers(await api(C.vouchersReq(S.company, dayShift(date, -7), dayShift(date, 7)))); } catch (err) { warn = "Could not check Tally for duplicates (" + err.message + ")."; }
+        if (p.invoice) { const d = window.Entries.invoiceDup(p.vouchers[0], p.party, p.amt, tv); if (d && d.level === "block") block = "Already booked: " + d.note + "."; else if (d) warn = "Possible duplicate: " + d.note + "."; p.dupMaybe = !!d && d.level === "warn"; }
+        else {
+        const row = { ref: p.ref, amount: p.amt, isDebit: p.vouchers[0].type === "Payment" || p.vouchers[0].type === "Contra", date };
+        C.dedupe([row], tv, S.localRefs[S.company] || {}, p.bank);
+        if (row.status === "dup-tally" || row.status === "dup-local") block = "Already booked: " + row.matchNote + ".";
+        else if (row.status === "maybe") warn = "Possible duplicate: " + row.matchNote + ". Post only if this is a different payment.";
+        p.dupMaybe = row.status === "maybe";
+        }
+      }
+      S.pending = p; p.block = block;
+      $("#rvLines").innerHTML = p.vouchers.map((v) => `<div style="margin-top:10px"><b>${h(v.type)}</b> <small>${h(v.date)}${v.reference ? " · Ref " + h(v.reference) : ""}</small></div>` + v.lines.map((l) => `<div class="ln"><span class="${l.drCr}">${l.drCr === "dr" ? "Dr" : "Cr"} ${h(l.ledger)}</span><b>${inr(l.amount)}</b></div>`).join("") + `<div class="hint">${h(v.narration)}</div>`).join("");
+      $("#rvWarn").innerHTML = (block ? `<div class="warn bad">${h(block)}</div>` : "") + (warn ? `<div class="warn">${h(warn)}</div>` : "") + (S.dry ? `<div class="warn">Dry run is ON: nothing will be sent to Tally.</div>` : "");
+      $("#rvPost").disabled = !!block; $("#rvPost").textContent = S.dry ? "Dry run" : p.dupMaybe ? "Post anyway" : "Post to Tally";
+      $("#review").hidden = false; window.scrollTo(0, 0);
+    } catch (err) { banner(err.message, "bad"); }
+  });
+  $("#rvBack").onclick = () => { $("#review").hidden = true; };
+
+  async function apiJ(path, obj) {
+    const res = await fetch(path, { method: obj === undefined ? "GET" : "POST", headers: { "X-PIN": S.pin, "Content-Type": "application/json" }, body: obj === undefined ? undefined : JSON.stringify(obj) });
+    if (res.status === 401) { showGate(S.cloud ? "Please sign in again." : "Wrong PIN."); throw new Error(S.cloud ? "Please sign in again." : "Wrong PIN"); }
+    if (!res.ok) throw new Error((await res.text()) || "Server error " + res.status);
+    return res.json();
+  }
+
+  $("#rvPost").onclick = async () => {
+    const p = S.pending; if (!p || p.block) return;
+    const btn = $("#rvPost"); btn.disabled = true;
+    try {
+      for (const v of p.vouchers) {
+        const meta = { type: v.type, date: v.date, amount: v.lines[0].amount, party: p.party, ref: v.reference, company: S.company };
+        if (S.dry) { S.log.unshift(Object.assign({ t: new Date().toISOString(), status: "dry" }, meta)); continue; }
+        const qr = await apiJ("/api/queue", { meta, xml: C.voucherXml(v, S.company) }); if (qr && qr.pending) S.sentForApproval = true;
+      }
+      S.log = S.log.slice(0, 60); ls.set("adm_log", S.log);
+      $("#review").hidden = true;
+      if (S.dry) banner("Dry run done. Nothing was sent. Untick Dry run to post for real.", "ok");
+      else { banner(S.sentForApproval ? `Sent ${p.vouchers.length} entr${p.vouchers.length > 1 ? "ies" : "y"} for approval. An accountant will review ${p.vouchers.length > 1 ? "them" : "it"}.` : `Sent ${p.vouchers.length} entr${p.vouchers.length > 1 ? "ies" : "y"} to the queue. Status shows below.`, "ok"); S.sentForApproval = false; $("#amount").value = ""; $("#ref").value = ""; $("#narr").value = ""; $("#taxable").value = ""; $("#invTotal").value = ""; $("#ptds").value = ""; updateTds(); invCalc(); }
+    } catch (err) { $("#review").hidden = true; banner("Not sent: " + err.message, "bad"); }
+    btn.disabled = false; renderChips(); renderLog(); refreshQueue();
+  };
+
+  /* ---------- queue status ---------- */
+  const QS = { approval: ["Needs approval", "st-dry"], waiting: ["Waiting", "st-dry"], sending: ["Sending", "st-dry"], done: ["In Tally", "st-posted"], failed: ["Not done", "st-failed"], cancelled: ["Cancelled", ""], unsure: ["Check Tally", "st-failed"] };
+  var Q = { list: [], filter: "all", timer: null };
+  async function refreshQueue() {
+    try { Q.list = await apiJ("/api/queue"); } catch { return; }
+    const dn = Q.list.filter((x) => x.status === "done").length; if (Q.doneCount !== undefined && dn !== Q.doneCount && typeof D !== "undefined") D.at = 0; Q.doneCount = dn; // new entries reached Tally: reports must reload
+    renderLog(); if (D.view === "activity") rerender(true);
+    const busy = Q.list.some((x) => x.status === "waiting" || x.status === "sending");
+    clearTimeout(Q.timer); Q.timer = setTimeout(refreshQueue, busy ? 3000 : 15000);
+  }
+  const qHtml = (items) => items.map((q) => { const [lab, cls] = QS[q.status] || [q.status, ""], m = q.meta || {};
+    return `<div class="rw"><div>${h(m.type || "")} · ${h(m.party || "")}<small>${h(m.date || "")}${m.ref ? " · " + h(m.ref) : ""}${q.msg && q.status !== "done" ? " · " + h(q.msg) : ""}</small>${q.status === "waiting" ? `<button class="btn" style="min-height:34px;padding:4px 10px;margin-top:6px" data-qcancel="${h(q.id)}">Cancel</button>` : ""}${q.status === "failed" ? `<button class="btn" style="min-height:34px;padding:4px 10px;margin-top:6px" data-qretry="${h(q.id)}">Try again</button>` : ""}</div><div class="r"><b>${inr(m.amount || 0)}</b><small class="${cls}">${lab}</small></div></div>`; }).join("");
+
+  function renderLog() {
+    const dry = S.log.filter((l) => l.status === "dry" && l.company === S.company).slice(0, 3).map((l) => ({ status: "dry", meta: l, msg: "dry run" }));
+    const rows = (Q.list || []).filter((q) => !q.meta || !q.meta.company || q.meta.company === S.company).slice(0, 8);
+    $("#log").innerHTML = (qHtml(rows) + qHtml(dry).replace(/>dry<\/small>/g, ">dry run</small>")) || `<div class="hint">Nothing yet.</div>`;
+  }
+
+
+  /* ---------- read-only reports ---------- */
+  const R = window.Reports;
+  const D = { company: "", at: 0, ledgers: null, vouchers: [], fy: null, view: "entry", range: "month", q: "", led: "", cq: "" };
+  const today = () => new Date().toLocaleDateString("en-CA");
+  const money = (n) => "₹" + Math.abs(Number(n)).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const drcr = (n) => (n < -0.005 ? "Dr" : n > 0.005 ? "Cr" : "");
+  const dmy = (iso) => iso.split("-").reverse().join("/");
+
+  function monthChunks(from, to) { // [{from,to}] calendar months from FY start up to "to"
+    const out = []; let y = +from.slice(0, 4), m = +from.slice(5, 7);
+    for (;;) {
+      const a = `${y}-${String(m).padStart(2, "0")}-01`; if (a > to) break;
+      const last = new Date(Date.UTC(y, m, 0)).getUTCDate(), b = `${y}-${String(m).padStart(2, "0")}-${last}`;
+      out.push({ from: a, to: b > to ? to : b }); m++; if (m > 12) { m = 1; y++; }
+    }
+    return out;
+  }
+  const skel = (msg) => `<div class="skel"><div class="hero"><div class="sk w40"></div><div class="sk w25 s"></div><div class="sk w70 xl"></div><div class="sk w90"></div><div class="sk w90"></div><div class="sk w90"></div></div><div class="tiles"><div class="tile"><div class="sk w60"></div><div class="sk w50 l"></div><div class="sk w90"></div></div><div class="tile"><div class="sk w60"></div><div class="sk w50 l"></div><div class="sk w90"></div></div><div class="tile"><div class="sk w60"></div><div class="sk w50 l"></div><div class="sk w90"></div></div><div class="tile"><div class="sk w60"></div><div class="sk w50 l"></div><div class="sk w90"></div></div></div><div class="dim" style="text-align:center">${h(msg)}</div></div>`;
+  function progress(msg) { const el = $("#v-" + D.view); if (el && (!D.ledgers || D.company !== S.company)) el.innerHTML = skel(msg); }
+  /* ---- last data kept on the phone (IndexedDB), shown when Tally cannot be reached ---- */
+  const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open("adm", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const idbPut = async (k, v) => { try { const db = await idbOpen(); db.transaction("kv", "readwrite").objectStore("kv").put(v, k); } catch {} };
+  const idbGet = async (k) => { try { const db = await idbOpen(); return await new Promise((res) => { const q = db.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch { return null; } };
+  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items"];
+  function refreshLive() { if (DATA_VIEWS.includes(D.view) && D.ledgers && D.view !== "items" && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && D.view !== "overview")) { try { rerender(true); } catch {} } }
+  function startLoad(full) {
+    let ok, bad; D.early = new Promise((a, b) => { ok = a; bad = b; }); D.early.catch(() => {});
+    D.loading = (async () => {
+      try {
+        const fy = R.fyRange(today());
+        progress("Loading ledgers from Tally…");
+        const bal = await api(C.balancesReq(S.company)), grp = await api(C.groupsReq(S.company));
+        const ledgers = R.buildLedgers(C.parseBalances(bal), C.parseNamed(grp, "GROUP"));
+        // Older months are kept on this phone, so only the latest two months are asked from Tally each time.
+        const months = monthChunks(fy.from, today()).reverse(), key = "vm:" + S.company, store = (!full && (await idbGet(key))) || {}, K = (m) => m.from.slice(0, 7);
+        (Q.list || []).forEach((q) => { if (q.status === "done" && q.meta && /^\d{4}-\d\d/.test(q.meta.date || "")) { const k = q.meta.date.slice(0, 7); if (store[k] && (q.done_at || 0) * 1000 > store[k].at) delete store[k]; } });   // an entry posted into an older month: fetch that month again
+        const recent = (i) => i < 2, ok12 = (m) => store[K(m)] && Date.now() - store[K(m)].at < 12 * 3600e3;
+        const compose = () => months.flatMap((m) => (store[K(m)] ? store[K(m)].v : []));
+        const need = months.map((m, i) => ({ m, i })).filter(({ m, i }) => recent(i) || !ok12(m));
+        Object.assign(D, { ledgers, vouchers: compose(), stock: null, fy, company: S.company, at: Date.now(), offline: false, partial: need.length > 0, prog: `0 of ${need.length}`, failedMonths: 0 }); ok();
+        let failed = 0, done = 0;
+        const put = (vs, m) => { const by = {}; vs.forEach((v) => (by[v.date.slice(0, 7)] = by[v.date.slice(0, 7)] || []).push(v)); months.forEach((mm) => { if (mm.from >= m.from && mm.to <= m.to) store[K(mm)] = { at: Date.now(), v: by[K(mm)] || [] }; }); };
+        const step = async (m, label) => { D.prog = `${done + 1} of ${need.length}`; progress(`Loading vouchers ${D.prog} (${label})…`); const t0 = performance.now(); const vs = C.parseVouchers(await api(C.vouchersReq(S.company, m.from, m.to))); D.lastMs = performance.now() - t0; put(vs, m); };
+        let list = need.slice();
+        while (list.length) {
+          const { m, i } = list.shift();
+          // If Tally takes long for every request (it scans all data each time), fetch all remaining old months in ONE request instead of one per month.
+          const olds = list.filter((x) => !recent(x.i));
+          try {
+            if (D.lastMs > 6000 && !recent(i) && olds.length > 0) { const all = [{ m, i }, ...olds]; const from = all.reduce((x, y) => (y.m.from < x ? y.m.from : x), m.from), to = all.reduce((x, y) => (y.m.to > x ? y.m.to : x), m.to); await step({ from, to }, "older months"); list = list.filter((x) => recent(x.i)); done += all.length - 1; }
+            else await step(m, K(m));
+          } catch (e) { if (e instanceof Offline && /Cannot reach the PC/.test(e.message)) throw e; failed++; }
+          done++; D.vouchers = compose(); D.failedMonths = failed; D.at = Date.now(); if (list.length) refreshLive();
+        }
+        D.partial = false; D.prog = ""; refreshLive();
+        idbPut(key, store); idbPut("data", { company: S.company, at: D.at, ledgers: D.ledgers, vouchers: D.vouchers, fy: D.fy, failedMonths: D.failedMonths });
+      } catch (e) {   // Tally or the PC is not answering: show the last copy kept on this phone, if there is one
+        D.partial = false;
+        if (D.ledgers && D.company === S.company) { D.offline = false; ok(); return; }
+        const c = await idbGet("data");
+        if (c && c.ledgers && (!S.company || c.company === S.company)) { S.company = c.company; Object.assign(D, { ledgers: c.ledgers, vouchers: c.vouchers, fy: c.fy, at: c.at, company: c.company, failedMonths: c.failedMonths || 0, offline: true, stock: null }); ok(); return; }
+        bad(e);
+      } finally { D.loading = null; }
+    })();
+  }
+  async function loadData(force, early, full) {
+    if (D.loading && !force) return early ? D.early : D.loading;
+    if (!force && D.ledgers && D.company === S.company && Date.now() - D.at < 120000) return;
+    if (D.loading) await D.loading;
+    startLoad(full); return early ? D.early : D.loading;
+  }
+  const stamp = () => `<div class="dim">${h(D.fy.label)} · ${D.offline ? `<span class="dr-c">Offline copy from ${new Date(D.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. Tally not reachable.</span>` : (D.partial ? `<span class="live">Loading months ${D.prog}…</span>` : "updated " + new Date(D.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }))} · <a href="#" data-refresh style="color:var(--acc)">Refresh</a> · <a href="#" data-refresh-all style="color:var(--acc)">Reload all months</a>${D.ledgers.flipped ? " · balance sign auto-corrected" : ""}${D.failedMonths ? ` · <span class="dr-c">${D.failedMonths} month(s) did not load. Tap Refresh.</span>` : ""}</div>`;
+  const rowsHtml = (a) => a.map((x) => `<div class="rw${x.id ? " tap" : ""}" ${x.id ? `data-led="${h(x.id)}"` : ""}><div>${h(x.l)}${x.s ? `<small>${h(x.s)}</small>` : ""}</div><div class="r">${x.r}${x.rs ? `<small>${x.rs}</small>` : ""}</div></div>`).join("") || `<div class="rw"><div class="hint">Nothing to show.</div></div>`;
+
+  /* ---- small drawing helpers for the rich Overview ---- */
+  const ICON = { up: "M3 17l6-6 4 4 8-8M15 7h6v6", down: "M3 7l6 6 4-4 8 8M15 17h6v-6", clock: "M12 7v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z", wallet: "M3 7h15a3 3 0 013 3v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7zm0 0l12-3v3M16 14h2", bank: "M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18" };
+  const icon = (k) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON[k]}"/></svg>`;
+  function spark(vals, color) {
+    const n = vals.length, mx = Math.max(1, ...vals), W = 120, H = 34, pt = (v, i) => `${((i / Math.max(1, n - 1)) * (W - 6) + 3).toFixed(1)},${(H - 4 - (v / mx) * (H - 10)).toFixed(1)}`;
+    const pts = vals.map(pt).join(" "), last = pt(vals[n - 1] || 0, n - 1).split(",");
+    return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none"><polygon points="3,${H - 2} ${pts} ${W - 3},${H - 2}" fill="${color}" opacity=".12"/><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${last[0]}" cy="${last[1]}" r="3" fill="${color}"/></svg>`;
+  }
+  const AGC = ["#1b5fa8", "#e0a100", "#e57a2e", "#c62839"];
+  function donut(buckets, total, label) {
+    const r = 42, c = 2 * Math.PI * r; let off = 0;
+    const segs = buckets.map((b, i) => { const len = total ? (b / total) * c : 0, d = `<circle cx="60" cy="60" r="${r}" fill="none" stroke="${AGC[i]}" stroke-width="16" stroke-dasharray="${len.toFixed(2)} ${(c - len).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 60 60)"/>`; off += len; return d; }).join("");
+    return `<svg viewBox="0 0 120 120" width="128" height="128"><circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--soft)" stroke-width="16"/>${segs}<text x="60" y="58" text-anchor="middle" font-size="13" font-weight="700" fill="var(--tx)">${h(label)}</text><text x="60" y="74" text-anchor="middle" font-size="8" fill="var(--mute)">in unpaid bills</text></svg>`;
+  }
+  const lakh = (n) => { const a = Math.abs(n); return a >= 1e7 ? "₹" + (a / 1e7).toFixed(2) + " Cr" : a >= 1e5 ? "₹" + (a / 1e5).toFixed(2) + " L" : money(a); };
+  const tile = (ic, tone, title, value, sub, extra) => `<div class="tile"><div class="tt"><small>${h(title)}</small><span class="ic ${tone}">${icon(ic)}</span></div><b>${value}</b>${sub ? `<small>${sub}</small>` : ""}${extra || ""}</div>`;
+
+  function vOverview() {
+    const t = today(), o = R.overview(D.ledgers, D.vouchers, t), mo = R.monthly(D.ledgers, D.vouchers, D.fy), cur = mo.find((x) => x.month === t.slice(0, 7)) || {};
+    const side = D.rage || "recv", ag = R.ageing(D.ledgers, D.vouchers, side, t), dbk = R.dayBook(D.vouchers, t, t), salesToday = (dbk.totals && dbk.totals.Sales) || 0;
+    const upto = mo.filter((x) => x.month <= t.slice(0, 7)), sv = upto.map((x) => x.sales), rv = upto.map((x) => x.receipts), pv = upto.map((x) => x.payments);
+    const diff = o.owed - o.owe, dt = new Date(t + "T00:00:00").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
+    const row = (l, v, c) => `<div class="hrow"><span>${l}</span><b class="${c || ""}">${v}</b></div>`;
+    const sideBtns = `<div class="seg2"><button data-rage="recv" class="${side === "recv" ? "on" : ""}">Owed to you</button><button data-rage="pay" class="${side === "pay" ? "on" : ""}">You owe</button></div>`;
+    const AGN = ["0–30 days", "31–60 days", "61–90 days", "90+ days"];
+    return `${stamp()}<div class="ovgrid"><div class="ovl">
+    <div class="hero"><div class="hd">${h(dt)}</div><small>Owed to you</small><div class="big-n">${money(o.owed)}</div>
+      <div class="dim" style="margin:0 0 10px">${o.nRecv} ${o.nRecv === 1 ? "party owes" : "parties owe"} you. That is ${lakh(diff)} ${diff >= 0 ? "more" : "less"} than you owe.</div>
+      ${row("You owe", money(o.owe), "dr-c")}${row("Cash and bank", money(o.cash) + (o.cash < 0 ? " (overdrawn)" : ""), o.cash < 0 ? "dr-c" : "")}${row("Sales today", money(salesToday), "cr-c")}${row("Receipts today", money(o.recToday), "cr-c")}${row("Paid today", money(o.payToday))}</div></div><div class="ovr">
+    <div class="tiles">
+      ${tile("up", "blue", "Sales this month", lakh(cur.sales || 0), "", spark(sv.length > 1 ? sv : [0, cur.sales || 0], "#1b5fa8"))}
+      ${tile("down", "green", "Receipts this month", lakh(o.recMonth), "", spark(rv.length > 1 ? rv : [0, o.recMonth], "#0b7a4b"))}
+      ${tile("wallet", "red", "Paid this month", lakh(o.payMonth), "", spark(pv.length > 1 ? pv : [0, o.payMonth], "#c62839"))}
+      ${tile("bank", "amber", "Cash and bank", lakh(o.cash), o.cashLedgers.length + " ledgers")}
+    </div>
+    <div class="card agecard" style="padding:14px 16px"><div class="ageh"><b>Ageing of bills</b>${sideBtns}</div>
+      <div class="agebody">${donut(ag.buckets, ag.total, lakh(ag.total))}<div class="agel">${ag.buckets.map((b, i) => `<div><span class="lg" style="background:${AGC[i]}"></span>${AGN[i]}<b>${lakh(b)}</b></div>`).join("")}</div></div></div></div></div>
+    <div class="ovlists"><div><h3>Who owes you most</h3><div class="card">${rowsHtml(o.topRecv.map((x, i) => ({ l: `${i + 1}. ${x.name}`, r: money(x.amt), id: x.name })))}</div>
+</div><div><h3>You owe most</h3><div class="card">${rowsHtml(o.topPay.map((x, i) => ({ l: `${i + 1}. ${x.name}`, r: money(x.amt), id: x.name })))}</div></div>
+    <div><h3>Cash and bank ledgers</h3><div class="card">${rowsHtml(o.cashLedgers.map((x) => ({ l: x.name, r: money(x.amt), rs: x.amt < 0 ? "overdraft" : "", id: x.name })))}</div></div></div>`;
+  }
+
+  function rangeOf(k) {
+    const t = today(), m = R.monthStart(t), fy = D.fy;
+    if (k === "today") return [t, t];
+    if (k === "week") return [new Date(Date.parse(t + "T00:00:00Z") - 6 * 86400000).toISOString().slice(0, 10), t];
+    if (k === "month") return [m, t];
+    return [fy.from, t];
+  }
+  const rangeBar = (cur) => `<div class="range">${[["today", "Today"], ["week", "7 days"], ["month", "This month"], ["fy", "This FY"]].map(([k, n]) => `<button data-range="${k}" class="${cur === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
+
+  function vDaybook() {
+    const [f, t] = rangeOf(D.range), d = R.dayBook(D.vouchers, f, t);
+    const q = D.q.toLowerCase().trim(), rows = d.rows.filter((r) => !q || (r.party + " " + r.narration + " " + r.reference + " " + r.type).toLowerCase().includes(q));
+    const tot = Object.entries(d.totals).map(([k, v]) => `<span class="pill">${h(k)} ${money(v)}</span>`).join(" ");
+    return `${stamp()}${rangeBar(D.range)}<input id="dbq" placeholder="Search party, narration, UTR" value="${h(D.q)}"><div class="range" style="margin-top:10px">${tot}</div>
+    <div class="card">${rowsHtml(rows.slice(0, 150).map((r) => ({ l: r.party || "(no party)", s: `${dmy(r.date)} · ${r.type}${r.number ? " #" + r.number : ""}${r.reference ? " · " + r.reference : ""}`, r: money(r.amount), id: r.party })))}</div>
+    ${rows.length > 150 ? `<div class="dim">Showing 150 of ${rows.length}. Narrow the search.</div>` : `<div class="dim">${rows.length} vouchers</div>`}`;
+  }
+
+  function vLedgers() {
+    if (D.led) return vStatement(D.led);
+    const q = D.cq.toLowerCase().trim(), rows = D.ledgers.rows.filter((r) => !q || (r.name + " " + r.parent).toLowerCase().includes(q)).sort((a, b) => Math.abs(b.closing) - Math.abs(a.closing));
+    return `${stamp()}<input id="lq" placeholder="Search ledgers" value="${h(D.cq)}"><div class="dim">${rows.length} ledgers</div>
+    <div class="card">${rowsHtml(rows.slice(0, 120).map((r) => ({ l: r.name, s: r.parent, r: `<span class="${r.closing < 0 ? "dr-c" : "cr-c"}">${money(r.closing)} ${drcr(r.closing)}</span>`, id: r.name })))}</div>`;
+  }
+  function vStatement(name) {
+    const st = R.statement(name, D.ledgers, D.vouchers, D.fy.from, D.fy.to);
+    if (!st) { D.led = ""; return vLedgers(); }
+    const lines = st.lines.slice().reverse();
+    return `<button class="btn" data-back>← Ledgers</button><h3 style="color:var(--tx);font-size:18px">${h(name)}</h3><div class="dim">${h(st.parent)} · ${h(D.fy.label)}</div>
+    <div class="kpis"><div class="kpi"><small>Opening (${h(D.fy.label)})</small><b>${money(st.opening)} ${drcr(st.opening)}</b></div><div class="kpi"><small>Closing</small><b>${money(st.closing)} ${drcr(st.closing)}</b></div></div>
+    <div class="card">${rowsHtml(lines.slice(0, 200).map((l) => ({ l: l.narration || l.type, s: `${dmy(l.date)} · ${l.type}${l.number ? " #" + l.number : ""}`, r: `<span class="${l.debit ? "dr-c" : "cr-c"}">${money(l.debit || l.credit)} ${l.debit ? "Dr" : "Cr"}</span>`, rs: `bal ${money(l.balance)} ${drcr(l.balance)}` })))}</div>`;
+  }
+
+  function vContractors() {
+    const [f, t] = rangeOf(D.crange || "fy"), c = R.contractors(D.ledgers, D.vouchers, f, t);
+    return `${stamp()}${rangeBar(D.crange || "fy").replace(/data-range/g, "data-crange")}
+    <div class="kpis"><div class="kpi"><small>Gross value</small><b>${money(c.total.gross)}</b></div><div class="kpi"><small>TDS deducted</small><b class="dr-c">${money(c.total.tds)}</b></div><div class="kpi"><small>Paid to them</small><b>${money(c.total.paid)}</b></div><div class="kpi"><small>Contractors</small><b>${c.rows.length}</b></div></div>
+    <div class="card">${rowsHtml(c.rows.map((x) => ({ l: x.name, s: `${x.payments} payments · last ${x.last ? dmy(x.last) : "-"} · ${x.rate}%`, r: money(x.gross), rs: `paid ${money(x.paid)} · TDS ${money(x.tds)}`, id: x.name })))}</div>
+    <div class="dim">A contractor is any creditor with TDS booked against them (journal Dr party / Cr a "TDS…" ledger). Gross = paid + TDS.</div>`;
+  }
+
+
+  async function loadStock() { if (D.stock) return; D.stock = C.parseStock(await api(C.stockReq(S.company))); }
+  function vItems() {
+    const q = (D.iq || "").toLowerCase().trim(), all = D.stock || [], rows = all.filter((x) => !q || (x.name + " " + x.parent).toLowerCase().includes(q)).sort((a, b) => b.value - a.value);
+    const tot = all.reduce((s, x) => s + x.value, 0);
+    return `${stamp()}<div class="kpis"><div class="kpi"><small>Stock items</small><b>${all.length}</b></div><div class="kpi"><small>Total stock value</small><b>${money(tot)}</b></div></div>
+    <input id="iq" placeholder="Search items" value="${h(D.iq || "")}"><div class="card">${rowsHtml(rows.slice(0, 150).map((x) => ({ l: x.name, s: x.parent, r: money(x.value), rs: `${x.qty.toLocaleString("en-IN")} ${x.unit}` })))}</div>
+    ${all.length ? "" : '<div class="dim">No stock items in this company, or inventory is switched off in Tally.</div>'}`;
+  }
+  function vChecks() {
+    const res = R.checks(D.ledgers, D.vouchers, D.fy.from, today()), bad = res.reduce((s, x) => s + x.items.length, 0);
+    return `${stamp()}<div class="kpi"><small>Things to look at</small><div class="big-n ${bad ? "dr-c" : "ok-c"}">${bad}</div></div>` + res.map((g) => `<h3><span class="sev ${g.level}"></span>${h(g.title)} (${g.items.length})</h3><div class="card">${g.items.length ? rowsHtml(g.items.slice(0, 40).map((x) => ({ l: x.label, s: x.detail, r: x.amount ? money(x.amount) : "", id: x.label }))) : '<div class="rw"><div class="ok-c">All clear</div></div>'}</div>`).join("") +
+      `<div class="dim">Checks read your Tally books for this financial year. They point at entries to review; they do not change anything.</div>`;
+  }
+
+
+  /* ---------- Dev tools: Tally speed test + XML playground (read-only) ---------- */
+  const DV = { rows: [], busy: false, xml: "", out: "", ms: 0 };
+  function devVariants(company, from, to) {
+    const E = C.esc, hd = (id) => `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE><ID>${id}</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>${E(company)}</SVCURRENTCOMPANY><SVFROMDATE>${from.replace(/-/g, "")}</SVFROMDATE><SVTODATE>${to.replace(/-/g, "")}</SVTODATE></STATICVARIABLES><TDL><TDLMESSAGE>`, ft = "</TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>";
+    const col = (id, body) => `${hd(id)}<COLLECTION NAME="${id}" ISMODIFY="No" ISINITIALIZE="No" ISOPTION="No" ISINTERNAL="No"><TYPE>Voucher</TYPE>${body}</COLLECTION>${ft}`;
+    const nm = (a) => a.map((f) => `<NATIVEMETHOD>${f}</NATIVEMETHOD>`).join("");
+    const all = ["Date", "VoucherTypeName", "VoucherNumber", "Reference", "Narration", "IsCancelled", "IsOptional", "AllLedgerEntries.LedgerName", "AllLedgerEntries.Amount"];
+    return [
+      ["A. Current request (what the app uses now)", C.vouchersReq(company, from, to)],
+      ["B. FETCH style, same fields", col("ADVf", `<FETCH>${all.join(", ")}</FETCH>`)],
+      ["C. Lean: no narration or reference", col("ADVl", nm(["Date", "VoucherTypeName", "VoucherNumber", "IsCancelled", "IsOptional", "AllLedgerEntries.LedgerName", "AllLedgerEntries.Amount"]))],
+      ["D. Header only (no ledger lines)", col("ADVh", nm(["Date", "VoucherTypeName", "VoucherNumber"]))],
+      ["E. Built-in Day Book report", `<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Data</TYPE><ID>Day Book</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT><SVCURRENTCOMPANY>${E(company)}</SVCURRENTCOMPANY><SVFROMDATE>${from.replace(/-/g, "")}</SVFROMDATE><SVTODATE>${to.replace(/-/g, "")}</SVTODATE></STATICVARIABLES></DESC></BODY></ENVELOPE>`],
+    ];
+  }
+  async function devTime(xml) {
+    const t0 = performance.now();
+    try { const r = await api(xml); return { ms: performance.now() - t0, kb: Math.round(r.length / 102.4) / 10, n: (r.match(/<VOUCHER[ >]/g) || []).length, err: "" }; }
+    catch (e) { return { ms: performance.now() - t0, kb: 0, n: 0, err: e.message }; }
+  }
+  async function devSpeed() {
+    if (DV.busy) return; DV.busy = true; DV.rows = [];
+    const ym = ($("#devmonth") && $("#devmonth").value) || today().slice(0, 7), from = ym + "-01", to = ym + "-" + String(new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0).getDate()).padStart(2, "0");
+    const vs = devVariants(S.company, from, to);
+    for (let i = 0; i < vs.length; i++) { DV.rows.push({ name: vs[i][0], wait: true }); paintDev(); DV.rows[i] = { name: vs[i][0], ...(await devTime(vs[i][1])) }; paintDev(); }
+    DV.busy = false; paintDev();
+  }
+  async function devSend() {
+    const x = ($("#devxml") || {}).value || ""; DV.xml = x;
+    if (!/<TALLYREQUEST>\s*Export\s*<\/TALLYREQUEST>/i.test(x) || /Import|Alter|Delete|Create/i.test(x.replace(/ISMODIFY|ISINITIALIZE|ISOPTION|ISINTERNAL/gi, "").replace(/<NARRATION>.*?<\/NARRATION>/gis, ""))) { DV.out = "The playground only sends read-only Export requests."; paintDev(); return; }
+    DV.busy = true; DV.out = "Waiting for Tally…"; paintDev();
+    const r = await (async () => { const t0 = performance.now(); try { const o = await api(x); return { ms: performance.now() - t0, o }; } catch (e) { return { ms: performance.now() - t0, o: "Error: " + e.message }; } })();
+    DV.ms = r.ms; DV.out = r.o.length > 60000 ? r.o.slice(0, 60000) + "\n… (cut, " + r.o.length + " characters in all)" : r.o; DV.busy = false; paintDev();
+  }
+  function vDev() {
+    const rows = DV.rows.length ? `<div class="card">${DV.rows.map((r) => `<div class="rw"><div>${h(r.name)}<small>${r.wait ? "running…" : r.err ? h(r.err) : r.n + " vouchers, " + r.kb + " KB"}</small></div><div class="r"><b>${r.wait ? "…" : (r.ms / 1000).toFixed(1) + " s"}</b></div></div>`).join("")}</div>` : "";
+    return `<div class="dim">Tools for Tally developers. Everything here only reads from Tally.</div>
+    <h3>Speed test</h3><div class="dim">Sends the same month of vouchers five different ways, one after the other, and times each. Run it once, then tell me the numbers.</div>
+    <div class="row2"><input id="devmonth" type="month" value="${h((DV.month || today().slice(0, 7)))}"><button id="devgo" class="btn primary" ${DV.busy ? "disabled" : ""}>Run speed test</button></div>${rows}
+    <h3>XML playground</h3><textarea id="devxml" rows="9" placeholder="Paste a Tally Export request (XML)" spellcheck="false">${h(DV.xml)}</textarea>
+    <div class="row2"><button id="devsend" class="btn primary" ${DV.busy ? "disabled" : ""}>Send to Tally</button></div>
+    ${DV.out ? `<div class="dim">${DV.ms ? (DV.ms / 1000).toFixed(1) + " s" : ""}</div><textarea rows="14" readonly spellcheck="false">${h(DV.out)}</textarea>` : ""}`;
+  }
+  function paintDev() { const el = $("#v-dev"), x = $("#devxml"), keep = x ? x.value : DV.xml, m = $("#devmonth"); if (m) DV.month = m.value; DV.xml = keep; el.innerHTML = vDev(); wireDev(); }
+  function wireDev() { const g = $("#devgo"), s = $("#devsend"); if (g) g.onclick = devSpeed; if (s) s.onclick = devSend; }
+
+
+  /* ---------- Approvals + Team (cloud mode) ---------- */
+  const AP = { list: [], msg: "" }, TM = { data: null, msg: "" };
+  const when = (t) => new Date(t * 1000).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  function vApprovals() {
+    const pend = AP.list.filter((x) => x.status === "pending"), rest = AP.list.filter((x) => x.status !== "pending").slice(0, 15);
+    const row = (x) => { const m = x.meta || {}; return `<div class="rw"><div>${h(m.type || "")} · ${h(m.party || "")}<small>${h(m.date || "")} · ${h(m.company || "")}${m.ref ? " · " + h(m.ref) : ""}<br>sent by ${h(x.by)} · ${h(when(x.at))}</small>${x.status === "pending" ? `<div style="margin-top:8px"><button class="btn primary" style="min-height:36px;padding:4px 12px" data-ap="${h(x.id)}">Approve</button> <button class="btn" style="min-height:36px;padding:4px 12px" data-rj="${h(x.id)}">Reject</button></div>` : `<small>${h(x.status)} by ${h(x.decided_by || "")}${x.note ? ": " + h(x.note) : ""}</small>`}</div><div class="r"><b>${money(m.amount || 0)}</b></div></div>`; };
+    return `<div class="dim">Entries typed by staff wait here. Approving sends the entry to Tally.</div>${AP.msg ? `<div class="banner ok">${h(AP.msg)}</div>` : ""}<h3>Waiting (${pend.length})</h3><div class="card">${pend.map(row).join("") || '<div class="rw"><div class="hint">Nothing is waiting.</div></div>'}</div>${rest.length ? `<h3>Recently decided</h3><div class="card">${rest.map(row).join("")}</div>` : ""}`;
+  }
+  async function loadApprovals() { AP.list = await apiJ("/api/approvals"); }
+  function vTeam() {
+    const d = TM.data; if (!d) return '<div class="dim">Loading…</div>';
+    const roles = ["owner", "accountant", "staff", "viewer"];
+    const ur = d.users.map((u) => `<div class="rw"><div>${h(u.name)}<small>${u.active ? "active" : "locked"}</small></div><div class="r"><select data-urole="${u.id}">${roles.map((r) => `<option ${r === u.role ? "selected" : ""}>${r}</option>`).join("")}</select> <button class="btn" style="min-height:34px;padding:4px 10px" data-uact="${u.id}|${u.active ? 0 : 1}">${u.active ? "Lock" : "Unlock"}</button> <button class="btn" style="min-height:34px;padding:4px 10px" data-upw="${u.id}">New password</button></div></div>`).join("");
+    const au = d.audit.slice(0, 60).map((a) => `<div class="rw"><div>${h(a.action)}<small>${h(a.user)}${a.detail ? " · " + h(a.detail) : ""}</small></div><div class="r"><small>${h(when(a.ts))}</small></div></div>`).join("");
+    return `<div class="dim">PC link: <b class="${d.pc ? "cr-c" : "dr-c"}">${d.pc ? "online" : "offline"}</b>${d.seen ? " · last seen " + h(when(d.seen)) : ""}</div>${TM.msg ? `<div class="banner ok">${h(TM.msg)}</div>` : ""}
+    <h3>People</h3><div class="card">${ur}</div>
+    <h3>Add a person</h3><div class="card" style="padding:12px"><input id="tmn" placeholder="User name"><select id="tmr"><option>staff</option><option>accountant</option><option>viewer</option><option>owner</option></select><input id="tmp" type="password" placeholder="Password (10 or more characters)" autocomplete="new-password"><button id="tmadd" class="btn primary">Add</button></div>
+    <h3>Who did what</h3><div class="card">${au || '<div class="rw"><div class="hint">Nothing yet.</div></div>'}</div>`;
+  }
+  async function loadTeam() { TM.data = await apiJ("/api/team"); }
+  async function teamAct(path, body, ok) { try { await apiJ(path, body); TM.msg = ok || ""; await loadTeam(); } catch (e) { TM.msg = ""; banner(e.message, "bad"); } $("#v-team").innerHTML = vTeam(); }
+  document.addEventListener("click", async (e) => {
+    const t = e.target.closest("button"); if (!t || !S.cloud) return; const d = t.dataset;
+    if (d.ap || d.rj) {
+      let reason = ""; if (d.rj) { reason = prompt("Reason for rejecting (optional)") ; if (reason === null) return; }
+      try { await apiJ(d.ap ? "/api/approvals/approve" : "/api/approvals/reject", { id: d.ap || d.rj, reason }); AP.msg = d.ap ? "Approved and sent to Tally." : "Rejected."; await loadApprovals(); } catch (err) { AP.msg = ""; banner(err.message, "bad"); }
+      $("#v-approvals").innerHTML = vApprovals(); refreshQueue();
+    }
+    if (t.id === "tmadd") teamAct("/api/team/add", { name: $("#tmn").value, role: $("#tmr").value, password: $("#tmp").value }, "Person added.");
+    if (d.uact) { const [id, a] = d.uact.split("|"); teamAct("/api/team/update", { id: +id, active: a === "1" }, "Saved."); }
+    if (d.upw) { const pw = prompt("New password (10 or more characters)"); if (pw) teamAct("/api/team/update", { id: +d.upw, password: pw }, "Password changed. They are signed out."); }
+  });
+  document.addEventListener("change", (e) => { const t = e.target; if (t.dataset && t.dataset.urole) teamAct("/api/team/update", { id: +t.dataset.urole, role: t.value }, "Saved."); });
+
+  /* ---------- activity + to-do ---------- */
+  function vActivity() {
+    const f = Q.filter, all = Q.list || [], pick = (q) => f === "all" || (f === "waiting" && (q.status === "waiting" || q.status === "sending" || q.status === "approval")) || (f === "done" && q.status === "done") || (f === "failed" && (q.status === "failed" || q.status === "unsure"));
+    const n = (k) => all.filter((q) => (k === "waiting" ? q.status === "waiting" || q.status === "sending" : k === "done" ? q.status === "done" : q.status === "failed" || q.status === "unsure")).length;
+    const bar = `<div class="range">${[["all", "All " + all.length], ["waiting", "Waiting " + n("waiting")], ["done", "In Tally " + n("done")], ["failed", "Not done " + n("failed")]].map(([k, t]) => `<button data-qf="${k}" class="${f === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
+    const rows = all.filter(pick);
+    return `<div class="dim">Every entry sent from this phone: waiting, in Tally, or not done and why.</div>${bar}<div class="card">${qHtml(rows) || '<div class="rw"><div class="hint">Nothing here.</div></div>'}</div>`;
+  }
+  async function loadTodos() { D.todos = await apiJ("/api/todos"); }
+  function vTodo() {
+    const t = D.todos || [], open = t.filter((x) => !x.done), done = t.filter((x) => x.done), td = today();
+    const row = (x) => `<div class="rw"><div><label class="chk" style="margin:0"><input type="checkbox" data-tdone="${h(x.id)}" ${x.done ? "checked" : ""}> <span style="${x.done ? "text-decoration:line-through;color:var(--mute)" : ""}">${h(x.title)}</span></label><small>${x.due ? (x.due < td && !x.done ? '<span class="dr-c">Overdue ' + dmy(x.due) + "</span>" : "Due " + dmy(x.due)) : "No date"}${x.who ? " · " + h(x.who) : ""}</small></div><div class="r"><button class="btn" style="min-height:34px;padding:4px 10px" data-tdel="${h(x.id)}">Delete</button></div></div>`;
+    return `<form id="tdform"><label>New task<input id="tdt" placeholder="e.g. Collect month-end expense bills" required></label><div class="row2"><label>Due<input type="date" id="tdd"></label><label>For<input id="tdw" placeholder="who"></label></div><button class="btn primary" style="width:100%">Add task</button></form>
+    <h3>Open (${open.length})</h3><div class="card">${open.map(row).join("") || '<div class="rw"><div class="hint">Nothing open.</div></div>'}</div>${done.length ? `<h3>Done (${done.length})</h3><div class="card">${done.slice(0, 20).map(row).join("")}</div>` : ""}`;
+  }
+  document.addEventListener("submit", async (e) => {
+    if (e.target.id !== "tdform") return; e.preventDefault();
+    try { await apiJ("/api/todos/add", { title: $("#tdt").value, due: $("#tdd").value, who: $("#tdw").value }); await loadTodos(); rerender(); } catch (err) { banner(err.message, "bad"); }
+  });
+  document.addEventListener("change", async (e) => {
+    const id = e.target.dataset && e.target.dataset.tdone; if (!id) return;
+    try { await apiJ("/api/todos/done", { id, done: e.target.checked }); await loadTodos(); rerender(); } catch (err) { banner(err.message, "bad"); }
+  });
+  document.addEventListener("click", async (e) => {
+    const d = e.target.dataset || {};
+    try {
+      if (d.tdel) { await apiJ("/api/todos/delete", { id: d.tdel }); await loadTodos(); rerender(); }
+      if (d.qcancel) { await apiJ("/api/queue/cancel", { id: d.qcancel }); refreshQueue(); }
+      if (d.qretry) { await apiJ("/api/queue/retry", { id: d.qretry }); refreshQueue(); }
+      if (d.qf) { Q.filter = d.qf; rerender(); }
+    } catch (err) { banner(err.message, "bad"); }
+  });
+
+  const MN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const AG = ["0-30 days", "31-60 days", "61-90 days", "90+ days"];
+  function vReports() {
+    const p = R.profit(D.ledgers), mo = R.monthly(D.ledgers, D.vouchers, D.fy), key = D.rm || "sales", max = Math.max(1, ...mo.map((x) => x[key])), side = D.rage || "recv";
+    const ag = R.ageing(D.ledgers, D.vouchers, side, today()), tp = R.topParties(D.ledgers, D.vouchers, D.fy.from, D.fy.to);
+    const chips = (items, cur, attr) => `<div class="range">${items.map(([k, n]) => `<button ${attr}="${k}" class="${cur === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
+    return `${stamp()}
+    <h3>Profit (${h(D.fy.label)})</h3><div class="kpis"><div class="kpi"><small>Income</small><b class="cr-c">${money(p.income)}</b></div><div class="kpi"><small>Expenses</small><b class="dr-c">${money(p.expenses)}</b></div>
+    <div class="kpi"><small>${p.net >= 0 ? "Net profit" : "Net loss"}</small><b class="${p.net >= 0 ? "cr-c" : "dr-c"}">${money(p.net)}</b></div><div class="kpi"><small>Margin</small><b>${p.margin}%</b></div></div>
+    <div class="dim">From income and expense ledger balances. Stock adjustments are not included.</div>
+    <h3>Month by month</h3>${chips([["sales", "Sales"], ["purchases", "Purchases"], ["receipts", "Receipts"], ["payments", "Payments"]], key, "data-rm")}
+    <div class="card">${mo.map((x) => `<div class="brow"><span>${MN[+x.month.slice(5) - 1]} ${x.month.slice(2, 4)}</span><div><div class="bar" style="width:${Math.round((x[key] / max) * 100)}%"></div></div><span>${x[key] ? money(x[key]) : "-"}</span></div>`).join("")}</div>
+    <h3>Bills by age</h3>${chips([["recv", "Owed to you"], ["pay", "You owe"]], side, "data-rage")}
+    <div class="kpi"><small>${side === "recv" ? "Total owed to you" : "Total you owe"}</small><div class="big-n">${money(ag.total)}</div>
+    <div class="stack">${ag.buckets.map((b, i) => `<i class="a${i}" style="width:${ag.total ? (b / ag.total) * 100 : 0}%"></i>`).join("")}</div>
+    ${ag.buckets.map((b, i) => `<div class="rw"><div><span class="lg a${i}"></span>${AG[i]}</div><div class="r">${money(b)}</div></div>`).join("")}</div>
+    <div class="dim">Age is worked out by matching each party's balance to their latest entries, since Tally's bill-wise data is not read.</div>
+    <div class="card">${rowsHtml(ag.parties.slice(0, 12).map((x) => ({ l: x.name, s: x.buckets.map((b, i) => (b ? AG[i].split(" ")[0] + ": " + money(b) : "")).filter(Boolean).join(" · "), r: money(x.total), id: x.name })))}</div>
+    <h3>Top customers (sales)</h3><div class="card">${rowsHtml(tp.customers.map((x) => ({ l: x.name, r: money(x.amt), id: x.name })))}</div>
+    <h3>Top payees</h3><div class="card">${rowsHtml(tp.payees.map((x) => ({ l: x.name, r: money(x.amt), id: x.name })))}</div>`;
+  }
+
+  /* ---------- Bank Match ---------- */
+  const B = { rows: [], file: "", bank: "", filter: "all", err: "", busy: false };
+  function loadXlsx() { return new Promise((res, rej) => { if (window.XLSX) return res(); const s = document.createElement("script"); s.src = "/xlsx.js"; s.onload = res; s.onerror = () => rej(new Error("Could not load the Excel reader")); document.head.appendChild(s); }); }
+  const localRefsFromQueue = () => { const o = {}; (Q.list || []).filter((q) => q.status === "done" || q.status === "waiting" || q.status === "sending").forEach((q) => { if (q.meta && q.meta.ref && (!q.meta.company || q.meta.company === S.company)) o[q.meta.ref] = new Date().toISOString(); }); return o; };
+  const dshift = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+  async function bankDedupe(rows) {
+    const ds = rows.map((r) => r.date).sort(); if (!ds.length) return;
+    const tv = C.parseVouchers(await api(C.vouchersReq(S.company, dshift(ds[0], -3), dshift(ds.at(-1), 3))));
+    C.dedupe(rows, tv, localRefsFromQueue(), B.bank);
+  }
+  async function bankFile(file) {
+    B.err = ""; B.busy = true; rerender();
+    try {
+      await loadXlsx();
+      if (/\.pdf$/i.test(file.name)) throw new Error("PDF statements are read in the PC extension. Here use the Excel or CSV statement from the bank.");
+      const wb = XLSX.read(await file.arrayBuffer(), { type: "array" }); let parsed = null, last = null;
+      for (const n of wb.SheetNames) { try { const p = C.parseStatement(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: "" })); if (p.rows.length) { parsed = p; break; } } catch (e) { last = e; } }
+      if (!parsed) throw last || new Error("No transactions found in this file.");
+      B.bank = $("#bkbank") ? $("#bkbank").value : B.bank || (S.banks[0] || {}).name || "";
+      const rules = C.rulesFromCsv(window.SEED_RULES_CSV || "");
+      B.rows = parsed.rows.map((r, i) => Object.assign(C.proposeRow(r, rules), { id: i, ref: r.ref, include: false, note: r.note || "" }));
+      B.file = file.name; await bankDedupe(B.rows);
+      B.rows.forEach((r) => { r.include = r.status === "new" && r.matched && S.set.has(r.ledger); });
+    } catch (e) { B.err = e.message; B.rows = []; }
+    B.busy = false; rerender();
+  }
+  function vBank() {
+    const banks = (S.banks.length ? S.banks : S.ledgers).map((l) => l.name), cnt = (st) => B.rows.filter((r) => r.status === st).length;
+    const head = `<div class="dim">Upload the bank's Excel or CSV statement. Lines already in Tally are marked; the missing ones can be queued.</div>
+      <label>Bank ledger<select id="bkbank">${banks.map((n) => `<option ${n === (B.bank || (ls.get("adm_bank", "")) ) ? "selected" : ""}>${h(n)}</option>`).join("")}</select></label>
+      <label>Statement file<input type="file" id="bankfile" accept=".xlsx,.xls,.csv"></label>
+      <label class="chk"><input type="checkbox" id="bdry" ${S.dry ? "checked" : ""}> Dry run (nothing is sent)</label>${B.busy ? '<div class="dim">Reading and matching with Tally…</div>' : ""}${B.err ? `<div class="warn bad">${h(B.err)}</div>` : ""}`;
+    if (!B.rows.length) return head;
+    const f = B.filter, shown = B.rows.filter((r) => f === "all" || (f === "new" && r.status === "new") || (f === "in" && (r.status === "dup-tally" || r.status === "dup-local")) || (f === "maybe" && r.status === "maybe"));
+    const nIn = cnt("dup-tally") + cnt("dup-local"), sel = B.rows.filter((r) => r.include);
+    const chips = `<div class="range">${[["all", "All " + B.rows.length], ["new", "New " + cnt("new")], ["maybe", "Maybe " + cnt("maybe")], ["in", "In Tally " + nIn]].map(([k, t]) => `<button data-bf="${k}" class="${f === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
+    const row = (r) => { const st = r.status === "dup-tally" || r.status === "dup-local" ? ["In Tally", "in"] : r.status === "maybe" ? ["Maybe", "maybe"] : ["New", "new"], locked = st[1] === "in";
+      return `<div class="brk"><div class="top"><div>${locked ? "" : `<input type="checkbox" data-bi="${r.id}" ${r.include ? "checked" : ""} style="margin-right:8px">`}<span class="badge ${st[1]}">${st[0]}</span> <small>${dmy(r.date)} · ${r.vtype}${r.ref ? " · " + h(r.ref) : ""}</small><div class="nm">${h(r.narr.slice(0, 110))}</div>${r.matchNote ? `<small>${h(r.matchNote)}</small>` : ""}</div><div class="r"><b class="${r.isDebit ? "dr-c" : "cr-c"}">${money(r.amount)}</b><small>${r.isDebit ? "Dr" : "Cr"}</small></div></div>
+      ${locked ? "" : `<input list="ledgerlist" data-bl="${r.id}" value="${h(r.ledger)}" placeholder="Ledger">${r.vtype === "Payment" ? `<div class="row2"><label style="margin:6px 0 0">TDS % (net of TDS)<input data-bt="${r.id}" inputmode="decimal" value="${r.tdsRate || ""}" placeholder="0"></label><span></span></div>` : ""}`}</div>`; };
+    return head + `<datalist id="ledgerlist">${S.ledgers.map((l) => `<option value="${h(l.name)}">`).join("")}</datalist><h3>${h(B.file)} · ${B.rows.length} lines</h3>${chips}<div class="card">${shown.map(row).join("") || '<div class="rw"><div class="hint">Nothing here.</div></div>'}</div>
+      <div class="stickybar"><button class="btn primary big" id="bkpost" style="margin:0" ${sel.length ? "" : "disabled"}>${S.dry ? "Dry run " : "Send "}${sel.length} selected to Tally</button></div>`;
+  }
+  async function bankPost() {
+    let sel = B.rows.filter((r) => r.include); if (!sel.length) return;
+    const btn = $("#bkpost"); btn.disabled = true;
+    try {
+      if (!S.dry) { // fresh check right before sending
+        const probe = sel.map((r) => Object.assign({}, r)); await bankDedupe(probe);
+        const hit = probe.filter((p) => p.status === "dup-tally" || p.status === "dup-local");
+        if (hit.length) { hit.forEach((p) => { const r = B.rows.find((x) => x.id === p.id); r.status = p.status; r.matchNote = p.matchNote; r.include = false; }); banner(`${hit.length} selected line(s) were already in Tally and were unticked. Review and send again.`, "bad"); B.busy = false; rerender(); return; }
+      }
+      const bad = sel.filter((r) => !S.set.has(r.ledger)); if (bad.length) throw new Error(`Ledger not in Tally: ${[...new Set(bad.map((r) => r.ledger))].slice(0, 3).join(", ")}. Fix the ledger or untick the line.`);
+      const susp = sel.filter((r) => r.ledger === C.SUSPENSE).length;
+      if (susp && !confirm(`${susp} line(s) go to Suspense. Send anyway?`)) { rerender(); return; }
+      if (!confirm(`${S.dry ? "DRY RUN. " : ""}Send ${sel.length} entries to Tally?`)) { rerender(); return; }
+      let n = 0;
+      for (const r of sel) {
+        r.tdsRate = r.vtype === "Payment" ? parseFloat(r.tdsRate) || 0 : 0;
+        const vs = [{ type: r.vtype, date: r.date, reference: r.ref, narration: r.narr.slice(0, 240), lines: C.linesFor(r, B.bank) }];
+        if (r.tdsRate) { const { tds } = C.tdsFor(r.amount, r.tdsRate); vs.push({ type: "Journal", date: r.date, reference: r.ref ? "TDS-" + r.ref : "", narration: `TDS @${r.tdsRate}% on ${r.narr}`.slice(0, 240), lines: [{ ledger: r.ledger, drCr: "dr", amount: tds }, { ledger: r.tdsLedger || C.DEFAULT_TDS_LEDGER, drCr: "cr", amount: tds }] }); }
+        for (const v of vs) { const meta = { type: v.type, date: v.date, amount: v.lines[0].amount, party: r.ledger, ref: v.reference, company: S.company }; if (S.dry) { S.log.unshift(Object.assign({ t: new Date().toISOString(), status: "dry" }, meta)); } else await apiJ("/api/queue", { meta, xml: C.voucherXml(v, S.company) }); }
+        if (!S.dry) { r.status = "dup-local"; r.include = false; r.matchNote = "sent from this phone"; } n++;
+      }
+      ls.set("adm_log", S.log.slice(0, 60)); banner(S.dry ? `Dry run: ${n} entries built, nothing sent.` : `Sent ${n} entries to the queue. See Activity for their status.`, "ok"); refreshQueue();
+    } catch (e) { banner(e.message, "bad"); }
+    rerender();
+  }
+  document.addEventListener("change", (e) => {
+    const d = e.target.dataset || {}, id = e.target.id;
+    if (id === "bankfile" && e.target.files[0]) bankFile(e.target.files[0]);
+    if (id === "bkbank") { B.bank = e.target.value; ls.set("adm_bank", B.bank); if (B.rows.length) { B.busy = true; rerender(); bankDedupe(B.rows).then(() => { B.busy = false; rerender(); }); } }
+    if (id === "bdry") { S.dry = e.target.checked; ls.set("adm_dry", S.dry); rerender(); }
+    if (d.bi !== undefined) { const r = B.rows.find((x) => x.id == d.bi); if (r) { r.include = e.target.checked; rerender(); } }
+    if (d.bl !== undefined) { const r = B.rows.find((x) => x.id == d.bl); if (r) r.ledger = e.target.value.trim(); }
+    if (d.bt !== undefined) { const r = B.rows.find((x) => x.id == d.bt); if (r) r.tdsRate = parseFloat(e.target.value) || 0; }
+  });
+  document.addEventListener("click", (e) => { const d = e.target.dataset || {}; if (d.bf) { B.filter = d.bf; rerender(); } if (e.target.id === "bkpost") bankPost(); });
+  const VIEWS = { reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, items: vItems, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors };
+
+  /* ---------- inbox: WhatsApp payment photos, bank statements, invoices ---------- */
+  const PH = { data: null, cat: "all", st: "new", urls: {}, msg: "" };
+  async function loadInbox() { PH.data = await apiJ("/api/inbox"); }
+  const PST = { new: ["New", "badge new"], posted: ["Done", "badge in"], skipped: ["Skipped", "badge"], review: ["Needs a look", "badge maybe"] };
+  const CATN = { payment: "Payment photos", bank: "Bank statements", invoice: "Invoices", other: "Other" };
+  const isImg = (f) => /^(jpe?g|png|webp)$/.test(f.ext);
+  function vInbox() {
+    const d = PH.data || { files: [], exists: false }, all = d.files;
+    const inCat = all.filter((f) => PH.cat === "all" || f.cat === PH.cat), cnt = (k) => inCat.filter((f) => f.status === k).length;
+    const shown = inCat.filter((f) => PH.st === "all" || f.status === PH.st), days = {};
+    shown.forEach((f) => (days[f.date] = days[f.date] || []).push(f));
+    const catChips = [["all", "All"], ["payment", "Payment photos"], ["bank", "Bank statements"], ["invoice", "Invoices"], ["other", "Other"]].map(([k, n]) => `<button data-ic="${k}" class="${PH.cat === k ? "on" : ""}">${n}${k === "all" ? "" : " " + all.filter((f) => f.cat === k).length}</button>`).join("");
+    const stChips = [["new", "New"], ["review", "Needs a look"], ["posted", "Done"], ["skipped", "Skipped"], ["all", "Any"]].map(([k, n]) => `<button data-is="${k}" class="${PH.st === k ? "on" : ""}">${n}${k === "all" ? "" : " " + cnt(k)}</button>`).join("");
+    const btn = (a, t) => `<button class="btn" style="min-height:34px;padding:4px 10px" ${a}>${t}</button>`;
+    const row = (f) => { const [lab, cls] = PST[f.status] || PST.new, bm = f.cat === "bank" && /^(xlsx|xls|csv)$/.test(f.ext);
+      return `<div class="rw" style="align-items:center"><div style="display:flex;gap:12px;align-items:center;min-width:0">${isImg(f) ? `<img data-pimg="${h(f.f)}" alt="" style="width:56px;height:72px;object-fit:cover;border-radius:10px;background:var(--soft)">` : `<div class="badge ${f.ext === "pdf" ? "maybe" : "in"}" style="width:56px;height:72px;display:flex;align-items:center;justify-content:center;border-radius:10px;font-size:13px">${h(f.ext.toUpperCase())}</div>`}<div style="min-width:0"><div style="word-break:break-word">${h(f.name)}</div><small>${h(CATN[f.cat])} · ${h(f.time)} · ${Math.round(f.size / 1024)} KB</small><span class="${cls}">${lab}</span></div></div>
+      <div class="r" style="display:flex;flex-direction:column;gap:6px">${bm ? btn(`data-ibank="${h(f.f)}"`, "Bank Match") : btn(`data-iopen="${h(f.f)}"`, "Open")}${btn(`data-im="${h(f.f)}|posted"`, "Done")}${btn(`data-im="${h(f.f)}|review"`, "Look")}${btn(`data-im="${h(f.f)}|skipped"`, "Skip")}</div></div>`; };
+    return `<div class="dim">Folder on your PC: ${h(d.dir || "")}<br>Put files in it (WhatsApp photos land in WhatsApp, or use Add below).</div>
+    ${PH.msg ? `<div class="banner ok">${h(PH.msg)}</div>` : ""}
+    <div class="card" style="padding:12px 16px"><div class="row2"><label style="margin:0">Add files<select id="upcat"><option value="bank">Bank statement</option><option value="invoice">Invoice</option><option value="payment">Payment photo</option><option value="other">Other</option></select></label><label style="margin:0">Choose<input type="file" id="upfile" multiple accept=".pdf,.xlsx,.xls,.csv,.jpg,.jpeg,.png,.webp"></label></div></div>
+    <div class="range">${catChips}</div><div class="range">${stChips}</div>
+    ${Object.keys(days).sort().reverse().map((k) => `<h3>${h(dmy(k))} · ${days[k].length}</h3><div class="card">${days[k].map(row).join("")}</div>`).join("") || `<div class="hint" style="margin-top:14px">${all.length ? "Nothing in this list." : "Nothing in the inbox yet."}</div>`}`;
+  }
+  async function wireInbox() {   // thumbnails need the PIN header, so fetch them as blobs
+    for (const im of document.querySelectorAll("#v-inbox img[data-pimg]")) {
+      const f = im.dataset.pimg; if (PH.urls[f]) { im.src = PH.urls[f]; continue; }
+      try { const r = await fetch("/api/inbox/file?f=" + encodeURIComponent(f), { headers: { "X-PIN": S.pin } }); if (!r.ok) continue; PH.urls[f] = URL.createObjectURL(await r.blob()); im.src = PH.urls[f]; } catch {}
+    }
+  }
+  const getBlob = async (f) => { const r = await fetch("/api/inbox/file?f=" + encodeURIComponent(f), { headers: { "X-PIN": S.pin } }); if (!r.ok) throw new Error("Could not open this file."); return await r.blob(); };
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-ic],[data-is],[data-im],[data-iopen],[data-ibank],img[data-pimg]"); if (!b) return; const d = b.dataset;
+    try {
+      if (d.ic) { PH.cat = d.ic; rerender(); wireInbox(); }
+      else if (d.is) { PH.st = d.is; rerender(); wireInbox(); }
+      else if (d.im) { const [f, status] = d.im.split("|"); await apiJ("/api/inbox/mark", { f, status }); await loadInbox(); rerender(); wireInbox(); }
+      else if (d.iopen) { const u = URL.createObjectURL(await getBlob(d.iopen)); window.open(u, "_blank"); }
+      else if (d.ibank) { const bl = await getBlob(d.ibank), name = d.ibank.split("/").pop(); await showView("bank"); await bankFile(new File([bl], name)); await apiJ("/api/inbox/mark", { f: d.ibank, status: "review" }).catch(() => {}); }
+      else if (d.pimg && PH.urls[d.pimg]) window.open(PH.urls[d.pimg], "_blank");
+    } catch (err) { banner(err.message, "bad"); }
+  });
+  document.addEventListener("change", async (e) => {
+    if (e.target.id !== "upfile" || !e.target.files.length) return;
+    const cat = $("#upcat").value; let n = 0;
+    try {
+      for (const f of e.target.files) {
+        const r = await fetch("/api/inbox/upload?cat=" + cat + "&name=" + encodeURIComponent(f.name), { method: "POST", headers: { "X-PIN": S.pin }, body: f });
+        if (!r.ok) throw new Error((await r.text()) || "Upload failed."); n++;
+      }
+      PH.msg = `Added ${n} file${n === 1 ? "" : "s"} to the inbox.`; await loadInbox(); rerender(); wireInbox();
+    } catch (err) { banner(err.message, "bad"); }
+  });
+
+  /* ---------- payment reminders (you tap Send in WhatsApp yourself) ---------- */
+  const RM = { f: 0, open: "", phone: "", msg: "", data: ls.get("adm_rem", {}), tpl: ls.get("adm_remtpl", "") };
+  const REM_TPL = "Dear {name}, greetings from {company}. As per our books, {amount} is outstanding from you. Kindly arrange the payment at the earliest. If you have already paid, please ignore this message and share the payment details. Thank you.";
+  const coName = () => S.company.replace(/\s*\d{4}\s*-\s*\d{2,4}\s*$/, "").trim();
+  const remText = (name, amt) => (RM.tpl || REM_TPL).replace(/\{name\}/g, name).replace(/\{company\}/g, coName()).replace(/\{amount\}/g, "Rs. " + Number(amt).toLocaleString("en-IN", { maximumFractionDigits: 0 }));
+  const phoneDigits = (p) => { const d = String(p || "").replace(/\D/g, ""); return d.length === 10 ? "91" + d : d.replace(/^0+/, ""); };
+  const daysAgo = (iso) => Math.floor((Date.now() - Date.parse(iso)) / 86400000);
+  function vReminders() {
+    const ag = R.ageing(D.ledgers, D.vouchers, "recv", today()), AGN = ["0-30 days", "31-60 days", "61-90 days", "90+ days"];
+    const oldest = (x) => { for (let i = 3; i >= 0; i--) if (x.buckets[i] > 0.005) return i; return 0; };
+    const list = ag.parties.filter((x) => oldest(x) >= RM.f).sort((a, b) => oldest(b) - oldest(a) || b.total - a.total);
+    const overdue = list.reduce((s, x) => s + x.total, 0);
+    const chips = [[0, "All"], [1, "31+ days"], [2, "61+ days"], [3, "90+ days"]].map(([k, n]) => `<button data-rf="${k}" class="${RM.f === k ? "on" : ""}">${n}</button>`).join("");
+    const panel = () => `<div class="rempanel"><label style="margin:6px 0">WhatsApp number<input id="rphone" inputmode="tel" placeholder="10 digit mobile number" value="${h(RM.phone)}"></label>
+      <label style="margin:6px 0">Message<textarea id="rmsg" rows="5">${h(RM.msg)}</textarea></label>
+      <div class="row2"><button class="btn primary" data-rsend="1">Open WhatsApp</button><button class="btn" data-rcopy="1">Copy message</button></div>
+      <div class="dim">You press Send in WhatsApp yourself. Nothing is sent from here.</div></div>`;
+    return `${stamp()}<div class="kpi"><small>${list.length} ${list.length === 1 ? "party" : "parties"} to remind</small><div class="big-n cr-c">${money(overdue)}</div></div>
+    <div class="range">${chips}</div>
+    <div class="card">${list.map((x) => { const r = RM.data[x.name] || {}, o = oldest(x);
+      return `<div class="rw" style="flex-wrap:wrap"><div><div>${h(x.name)}</div><small>Oldest: ${AGN[o]}${r.last ? ` · reminded ${daysAgo(r.last) === 0 ? "today" : daysAgo(r.last) + " days ago"}` : ""}</small></div><div class="r"><b>${money(x.total)}</b><br><button class="btn" style="min-height:34px;padding:4px 10px;margin-top:6px" data-rem="${h(x.name)}">${RM.open === x.name ? "Close" : "Remind"}</button></div>${RM.open === x.name ? `<div style="width:100%">${panel()}</div>` : ""}</div>`; }).join("") || '<div class="rw"><div class="hint">Nobody to remind.</div></div>'}</div>
+    <details><summary class="hint">Edit the message template</summary><label>Use {name}, {company}, {amount}<textarea id="rtpl" rows="5">${h(RM.tpl || REM_TPL)}</textarea></label></details>
+    <div class="dim">Ageing is worked out from each party's latest entries, so check the amount before sending.</div>`;
+  }
+  document.addEventListener("input", (e) => {
+    if (e.target.id === "rphone") RM.phone = e.target.value; else if (e.target.id === "rmsg") RM.msg = e.target.value;
+    else if (e.target.id === "rtpl") { RM.tpl = e.target.value; ls.set("adm_remtpl", RM.tpl); }
+  });
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-rf],[data-rem],[data-rsend],[data-rcopy]"); if (!b) return; const d = b.dataset;
+    if (d.rf !== undefined) { RM.f = +d.rf; rerender(); }
+    else if (d.rem !== undefined) {
+      if (RM.open === d.rem) RM.open = ""; else { const x = R.ageing(D.ledgers, D.vouchers, "recv", today()).parties.find((p) => p.name === d.rem); RM.open = d.rem; RM.phone = (RM.data[d.rem] || {}).phone || ""; RM.msg = remText(d.rem, x ? x.total : 0); }
+      rerender();
+    } else if (d.rsend) {
+      const ph = phoneDigits(RM.phone); RM.data[RM.open] = { phone: RM.phone, last: new Date().toISOString() }; ls.set("adm_rem", RM.data);
+      window.open((ph ? "https://wa.me/" + ph : "https://wa.me/") + "?text=" + encodeURIComponent(RM.msg), "_blank"); rerender();
+    } else if (d.rcopy) {
+      const ta = $("#rmsg"); ta.select(); let ok = false; try { ok = document.execCommand("copy"); } catch {} if (!ok && navigator.clipboard) navigator.clipboard.writeText(RM.msg).catch(() => {}); banner("Message copied.", "ok"); setTimeout(() => banner(""), 1500);
+    }
+  });
+  async function showView(v) {
+    D.view = v; document.body.dataset.view = v;
+    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+    document.querySelectorAll(".view").forEach((el) => (el.hidden = el.id !== "v-" + v));
+    $("#company").closest(".row2").hidden = v !== "entry";
+    if (v === "entry") return;
+    const el = $("#v-" + v); if (!D.ledgers || D.company !== S.company) el.innerHTML = `<div class="dim" style="margin-top:20px">Loading from Tally…</div>`;
+    if (v === "dev") { paintDev(); banner(""); return; }
+    if (v === "approvals") { try { await loadApprovals(); el.innerHTML = vApprovals(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
+    if (v === "team") { try { await loadTeam(); el.innerHTML = vTeam(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
+    if (v === "inbox") { try { PH.msg = ""; await loadInbox(); el.innerHTML = vInbox(); banner(""); wireInbox(); } catch (e) { banner(e.message, "bad"); } return; }
+    if (v === "activity" || v === "todo") { try { if (v === "todo") await loadTodos(); else await refreshQueue(); el.innerHTML = VIEWS[v](); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
+    try { await loadData(false, true); if (v === "items") await loadStock(); el.innerHTML = VIEWS[v](); banner(""); }
+    catch (e) { el.innerHTML = ""; banner(e.message, "bad"); }
+  }
+  async function rerender(keepFocus) {
+    const el = $("#v-" + D.view), id = document.activeElement && document.activeElement.id, pos = document.activeElement && document.activeElement.selectionStart;
+    el.innerHTML = VIEWS[D.view]();
+    if (keepFocus && id && $("#" + id)) { $("#" + id).focus(); try { $("#" + id).setSelectionRange(pos, pos); } catch {} }
+  }
+  $("#tabs").onclick = (e) => { const b = e.target.closest("button[data-v]"); if (b) showView(b.dataset.v); };
+  document.addEventListener("click", async (e) => {
+    const t = e.target;
+    if (t.closest("[data-refresh],[data-refresh-all]")) { e.preventDefault(); const all = !!t.closest("[data-refresh-all]"); try { await loadData(true, true, all); rerender(); } catch (err) { banner(err.message, "bad"); } return; }
+    if (t.dataset && t.dataset.range) { D.range = t.dataset.range; rerender(); return; }
+    if (t.dataset && t.dataset.crange) { D.crange = t.dataset.crange; rerender(); return; }
+    if (t.dataset && t.dataset.rm) { D.rm = t.dataset.rm; rerender(); return; }
+    if (t.dataset && t.dataset.rage) { D.rage = t.dataset.rage; rerender(); return; }
+    if (t.closest("[data-back]")) { D.led = ""; showView("ledgers"); return; }
+    const row = t.closest("[data-led]");
+    if (row && D.view !== "entry") { D.led = row.dataset.led; await showView("ledgers"); window.scrollTo(0, 0); }
+  });
+  document.addEventListener("input", (e) => { if (e.target.id === "dbq") { D.q = e.target.value; rerender(true); } if (e.target.id === "lq") { D.cq = e.target.value; rerender(true); } if (e.target.id === "iq") { D.iq = e.target.value; rerender(true); } });
+
+  window.__resetData = () => { D.ledgers = null; D.led = ""; };
+  $("#date").value = new Date().toLocaleDateString("en-CA");
+  setType("Payment"); detectMode().then(boot);
+
+  /* icons on the bottom tabs */
+  (function () {
+    const P = { approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
+    document.querySelectorAll("#tabs button").forEach((b) => { const d = P[b.dataset.v]; if (!d) return; b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg><span>${b.textContent}</span>`; });
+  })();
+
+  /* light / dark switch */
+  (function () {
+    const b = $("#theme"), SUN = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>', MOON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 13A9 9 0 1111 3a7 7 0 0010 10z"/></svg>';
+    const paint = () => { b.innerHTML = document.documentElement.dataset.theme === "dark" ? SUN : MOON; };
+    b.onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; ls.set("adm_theme", t); paint(); };
+    paint();
+  })();
+})();
