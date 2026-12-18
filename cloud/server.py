@@ -168,6 +168,7 @@ def verdict(role, method, path, body):
     return "Not allowed."
 
 STATIC = {
+    "/welcome": ("mobile/welcome.html", "text/html; charset=utf-8"),
     "/": ("mobile/index.html", "text/html; charset=utf-8"), "/index.html": ("mobile/index.html", "text/html; charset=utf-8"),
     "/m.js": ("mobile/m.js", "application/javascript; charset=utf-8"), "/m.css": ("mobile/m.css", "text/css; charset=utf-8"),
     "/manifest.webmanifest": ("mobile/manifest.webmanifest", "application/manifest+json"),

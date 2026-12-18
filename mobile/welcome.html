@@ -1,0 +1,103 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1b5fa8"><title>Sravantix Desk – your phone and team, working with TallyPrime</title>
+<meta name="description" content="Keep TallyPrime as your books. Add phone entry, team approvals, bank-statement matching and duplicate protection on top. Works with TallyPrime.">
+<link rel="icon" href="/icon.png">
+<style>
+:root{--bg:#f4f8fc;--card:#fff;--tx:#12263a;--mute:#5a6e83;--acc:#1b5fa8;--acc2:#134a85;--soft:#e8f0fa;--line:#dbe3ec;--ok:#0b7a4b;--okbg:#dff5ea;--warn:#b25e00;--warnbg:#fff1dc;--bad:#c62839;--badbg:#fde5e8}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--tx);background:var(--bg)}
+a{color:var(--acc)}.w{max-width:1040px;margin:0 auto;padding:0 20px}
+header.top{position:sticky;top:0;z-index:5;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+header.top .w{display:flex;align-items:center;gap:14px;height:56px}
+.logo{font-weight:800;font-size:18px;letter-spacing:.2px;color:var(--acc);text-decoration:none;display:flex;align-items:center;gap:8px}
+.logo i{width:26px;height:26px;border-radius:7px;background:var(--acc);color:#fff;display:grid;place-items:center;font-style:normal;font-size:15px}
+nav{margin-left:auto;display:flex;gap:16px;align-items:center;font-size:14px}nav a{text-decoration:none;color:var(--mute)}nav a.hide-s{display:inline}
+.btn{display:inline-block;background:var(--acc);color:#fff!important;padding:11px 20px;border-radius:10px;font-weight:650;text-decoration:none;border:0;cursor:pointer;font-size:15px}
+.btn:hover{background:var(--acc2)}.btn.ghost{background:#fff;color:var(--acc)!important;border:1px solid var(--line)}
+.hero{padding:56px 0 40px;display:grid;grid-template-columns:1.15fr .85fr;gap:36px;align-items:center}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.12;margin:0 0 14px;letter-spacing:-.5px}
+.lead{font-size:18px;color:var(--mute);margin:0 0 22px}.cta{display:flex;gap:10px;flex-wrap:wrap}
+.fine{font-size:13px;color:var(--mute);margin-top:12px}
+.phone{width:285px;max-width:100%;margin:0 auto;background:#0f2237;border-radius:34px;padding:11px;box-shadow:0 20px 50px rgba(18,38,58,.25)}
+.screen{background:#fff;border-radius:25px;overflow:hidden;font-size:13px}
+.sbar{background:var(--acc);color:#fff;padding:12px 14px;font-weight:700}
+.sb{padding:12px}.row{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid #edf1f6}.row b{font-weight:650}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px}.tag.ok{background:var(--okbg);color:var(--ok)}.tag.w{background:var(--warnbg);color:var(--warn)}.tag.b{background:var(--badbg);color:var(--bad)}
+.mbtn{display:block;text-align:center;background:var(--acc);color:#fff;border-radius:9px;padding:9px;margin-top:10px;font-weight:700}
+section{padding:44px 0}section.alt{background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+h2{font-size:clamp(23px,3.5vw,31px);margin:0 0 8px;letter-spacing:-.3px}.sub{color:var(--mute);margin:0 0 26px;max-width:640px}
+.grid{display:grid;gap:16px}.g3{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:repeat(2,1fr)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.card h3{margin:0 0 6px;font-size:17px}.card p{margin:0;color:var(--mute);font-size:15px}.ico{font-size:24px;margin-bottom:8px}
+.flow{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap}.flow .st{flex:1 1 150px;background:var(--soft);border-radius:12px;padding:14px;text-align:center;font-size:14px}.flow .st b{display:block;color:var(--acc);margin-bottom:3px}.flow .ar{align-self:center;color:var(--mute)}
+.nums{counter-reset:n}.nums .card{position:relative;padding-left:56px}.nums .card:before{counter-increment:n;content:counter(n);position:absolute;left:16px;top:16px;width:28px;height:28px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700;font-size:14px}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:14.5px}
+th,td{padding:11px 13px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{background:var(--soft)}tr:last-child td{border-bottom:0}.y{color:var(--ok);font-weight:700}.n{color:var(--mute)}
+.price{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.price .card.hl{border:2px solid var(--acc)}.price ul{padding-left:18px;margin:10px 0 0;color:var(--mute);font-size:15px}
+details{background:#fff;border:1px solid var(--line);border-radius:12px;padding:13px 16px;margin-bottom:10px}summary{cursor:pointer;font-weight:650}details p{margin:8px 0 0;color:var(--mute)}
+footer{padding:30px 0 50px;color:var(--mute);font-size:13px}
+@media(max-width:820px){.hero{grid-template-columns:1fr;padding-top:32px}.g3,.g2,.price{grid-template-columns:1fr}nav a.hide-s{display:none}.flow .ar{display:none}}
+</style></head><body>
+<header class="top"><div class="w"><a class="logo" href="/welcome"><i>S</i>Sravantix Desk</a>
+<nav><a class="hide-s" href="#how">How it works</a><a class="hide-s" href="#why">Why Desk</a><a class="hide-s" href="#price">Pricing</a><a class="btn" href="/">Sign in</a></nav></div></header>
+
+<div class="w hero"><div>
+<h1>Keep TallyPrime. Give your phone and your team superpowers.</h1>
+<p class="lead">Enter, approve and check your books from anywhere. Turn bank statements and payment screenshots into Tally entries, with safety checks that stop double posting. No migration, no new software for your CA to learn.</p>
+<div class="cta"><a class="btn" href="/">Sign in</a><a class="btn ghost" href="#how">See how it works</a><a class="btn ghost" id="req" href="#price">Request early access</a></div>
+<p class="fine">Works with TallyPrime. Your data stays in your own Tally, on your own PC.</p></div>
+<div class="phone"><div class="screen"><div class="sbar">New payment</div><div class="sb">
+<div class="row"><span>Party</span><b>Masud Rana Concrete</b></div>
+<div class="row"><span>Net paid</span><b>₹ 49,000</b></div>
+<div class="row"><span>TDS 2%</span><b>₹ 1,000</b></div>
+<div class="row"><span>Ledger in Tally</span><span class="tag ok">Found</span></div>
+<div class="row"><span>Duplicate check</span><span class="tag ok">Not booked yet</span></div>
+<div class="row"><span>Date</span><span class="tag w">Check FY</span></div>
+<div class="mbtn">Send to Tally</div></div></div></div></div>
+
+<section class="alt" id="why"><div class="w"><h2>Why teams choose Desk</h2><p class="sub">Most accounting apps ask you to leave Tally. Desk doesn't. It adds the parts Tally leaves to you.</p>
+<div class="grid g3">
+<div class="card"><div class="ico">🔁</div><h3>Nothing to migrate</h3><p>Your books, your CA, your reports all stay in TallyPrime. Desk only adds a layer on top.</p></div>
+<div class="card"><div class="ico">✅</div><h3>Staff enter, owner approves</h3><p>Four roles: owner, accountant, staff, viewer. Staff entries wait until someone approves, then post exactly once.</p></div>
+<div class="card"><div class="ico">🛡️</div><h3>Built to stop mistakes</h3><p>Checks for missing ledgers, duplicate references, dates outside the financial year, and a second duplicate check at the moment of posting.</p></div>
+<div class="card"><div class="ico">🏦</div><h3>Bank statement to entries</h3><p>Upload a statement. Desk shows what is already in Tally and what is new, so you only post what's missing.</p></div>
+<div class="card"><div class="ico">🏗️</div><h3>Made for contractor-heavy firms</h3><p>Contractor payments net of TDS with the right gross-up, local or interstate purchase by GSTIN, and a BOQ module for construction.</p></div>
+<div class="card"><div class="ico">📜</div><h3>A trail of who did what</h3><p>Every login, approval, rejection and posting is logged with the person and the time.</p></div></div></div></section>
+
+<section id="how"><div class="w"><h2>How it works</h2><p class="sub">Your phone talks to a secure server. A small connector on your office PC passes entries to TallyPrime. Nothing opens your PC to the internet.</p>
+<div class="flow"><div class="st"><b>Phone or laptop</b>Enter, review, approve</div><div class="ar">→</div><div class="st"><b>Sravantix Desk</b>Roles, approvals, checks</div><div class="ar">→</div><div class="st"><b>Connector on your PC</b>Connects out, one sign-in</div><div class="ar">→</div><div class="st"><b>TallyPrime</b>Your books, unchanged</div></div>
+<div class="grid g2 nums" style="margin-top:22px">
+<div class="card"><h3>Download and sign in</h3><p>Install the connector on the PC that runs Tally and sign in once. A short code approves the PC.</p></div>
+<div class="card"><h3>Pick your company</h3><p>Choose the Tally company. Desk reads your ledgers and recent vouchers to check against. Reading never changes your books.</p></div>
+<div class="card"><h3>Add your team</h3><p>Invite staff and set their role. Google sign-in is supported.</p></div>
+<div class="card"><h3>Start posting</h3><p>Enter on the phone or upload a statement. Review, approve, and it lands in Tally.</p></div></div></div></section>
+
+<section class="alt"><div class="w"><h2>Where it fits</h2><p class="sub">An honest comparison of the kinds of tools you might consider.</p>
+<div style="overflow-x:auto"><table><tr><th></th><th>Sravantix Desk</th><th>Full cloud ERP</th><th>Tally alone</th></tr>
+<tr><td>Keeps TallyPrime as your books</td><td class="y">Yes</td><td class="n">No, you migrate</td><td class="y">Yes</td></tr>
+<tr><td>Staff entry with owner approval</td><td class="y">Yes</td><td class="y">Usually</td><td class="n">Depends on setup</td></tr>
+<tr><td>Bank statement matching against Tally</td><td class="y">Yes</td><td class="n">Depends</td><td class="n">Manual</td></tr>
+<tr><td>Duplicate and financial-year checks</td><td class="y">Yes</td><td class="n">Depends</td><td class="n">No</td></tr>
+<tr><td>Works from a phone</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">Not directly</td></tr>
+<tr><td>Needs the office PC switched on</td><td class="n">Yes</td><td class="y">No</td><td class="n">Yes</td></tr></table></div>
+<p class="fine">Choose a full cloud ERP if you want to leave Tally. Choose Desk if you want to keep it.</p></div></section>
+
+<section id="price"><div class="w"><h2>Pricing</h2><p class="sub">We are in early access, so pricing is set together with the first firms. No card needed to start.</p>
+<div class="price">
+<div class="card"><h3>Starter</h3><p>One company, one owner, up to a few staff.</p><ul><li>Phone entry and approvals</li><li>Bank statement matching</li><li>Duplicate checks</li></ul></div>
+<div class="card hl"><h3>Early access</h3><p>Shape the product with us and get founder pricing.</p><ul><li>Everything in Starter</li><li>Direct support from the builder</li><li>Your feature requests first</li></ul><p style="margin-top:14px"><a class="btn" id="req2" href="/">Sign in to try</a></p></div>
+<div class="card"><h3>Firm</h3><p>For a CA or group handling several companies.</p><ul><li>Multiple companies</li><li>Team roles and audit trail</li><li>BOQ module for construction</li></ul></div></div></div></section>
+
+<section class="alt"><div class="w"><h2>Questions</h2><p class="sub"></p>
+<details><summary>Do I have to leave TallyPrime?</summary><p>No. Desk adds to Tally. Your books stay in Tally and your CA keeps working as before.</p></details>
+<details><summary>Is my data safe?</summary><p>The connector on your PC connects out to Desk, so your PC isn't opened to the internet. Sign-in uses a password or Google. Every action is logged. Desk reads from Tally only for the checks it shows you.</p></details>
+<details><summary>Does it file GST or TDS returns?</summary><p>No. Desk prepares and checks entries. It doesn't file returns, and it will never claim to.</p></details>
+<details><summary>What if my PC or Tally is off?</summary><p>Entries wait in the queue and are sent when Tally is back. The app tells you the PC is offline instead of failing silently.</p></details>
+<details><summary>What do I need?</summary><p>A Windows PC running TallyPrime, a phone or laptop, and a one-time install of the connector.</p></details></div></section>
+
+<footer><div class="w">Sravantix Desk works with TallyPrime. TallyPrime is a trademark of Tally Solutions Pvt. Ltd. Sravantix Desk is an independent product and is not made, endorsed or supported by Tally Solutions.</div></footer>
+<script>
+// Set a contact address here to turn the "Request early access" button into a mail link.
+var CONTACT_EMAIL="";
+if(CONTACT_EMAIL){var a=document.getElementById("req");a.href="mailto:"+CONTACT_EMAIL+"?subject=Sravantix%20Desk%20early%20access"}
+</script></body></html>
