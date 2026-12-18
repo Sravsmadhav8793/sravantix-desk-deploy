@@ -54,7 +54,7 @@ footer{padding:30px 0 50px;color:var(--mute);font-size:13px}
 <div class="cta"><a class="btn" href="/">Sign in</a><a class="btn ghost" href="#how">See how it works</a><a class="btn ghost" id="req" href="#price">Request early access</a></div>
 <p class="fine">Works with TallyPrime. Your data stays in your own Tally, on your own PC.</p></div>
 <div class="phone"><div class="screen"><div class="sbar">New payment</div><div class="sb">
-<div class="row"><span>Party</span><b>Masud Rana Concrete</b></div>
+<div class="row"><span>Party</span><b>Sharma Services</b></div>
 <div class="row"><span>Net paid</span><b>₹ 49,000</b></div>
 <div class="row"><span>TDS 2%</span><b>₹ 1,000</b></div>
 <div class="row"><span>Ledger in Tally</span><span class="tag ok">Found</span></div>
@@ -68,7 +68,7 @@ footer{padding:30px 0 50px;color:var(--mute);font-size:13px}
 <div class="card"><div class="ico">✅</div><h3>Staff enter, owner approves</h3><p>Four roles: owner, accountant, staff, viewer. Staff entries wait until someone approves, then post exactly once.</p></div>
 <div class="card"><div class="ico">🛡️</div><h3>Built to stop mistakes</h3><p>Checks for missing ledgers, duplicate references, dates outside the financial year, and a second duplicate check at the moment of posting.</p></div>
 <div class="card"><div class="ico">🏦</div><h3>Bank statement to entries</h3><p>Upload a statement. Desk shows what is already in Tally and what is new, so you only post what's missing.</p></div>
-<div class="card"><div class="ico">🏗️</div><h3>Made for contractor-heavy firms</h3><p>Contractor payments net of TDS with the right gross-up, local or interstate purchase by GSTIN, and a BOQ module for construction.</p></div>
+<div class="card"><div class="ico">🇮🇳</div><h3>Made for Indian businesses</h3><p>TDS on vendor payments with the right gross-up, local or interstate purchase by GSTIN, bank reconciliation and GST-ready entries. Traders, service firms, manufacturers and builders all work the same way.</p></div>
 <div class="card"><div class="ico">📜</div><h3>A trail of who did what</h3><p>Every login, approval, rejection and posting is logged with the person and the time.</p></div></div></div></section>
 
 <section id="how"><div class="w"><h2>How it works</h2><p class="sub">Your phone talks to a secure server. A small connector on your office PC passes entries to TallyPrime. Nothing opens your PC to the internet.</p>
@@ -96,7 +96,7 @@ footer{padding:30px 0 50px;color:var(--mute);font-size:13px}
 <div class="price">
 <div class="card"><h3>Starter</h3><p>One company, one owner, up to a few staff.</p><ul><li>Phone entry and approvals</li><li>Bank statement matching</li><li>Duplicate checks</li></ul></div>
 <div class="card hl"><h3>Early access</h3><p>Shape the product with us and get founder pricing.</p><ul><li>Everything in Starter</li><li>Direct support from the builder</li><li>Your feature requests first</li></ul><p style="margin-top:14px"><a class="btn" id="req2" href="/">Request early access</a></p></div>
-<div class="card"><h3>Firm</h3><p>For a CA or group handling several companies.</p><ul><li>Multiple companies</li><li>Team roles and audit trail</li><li>BOQ module for construction</li></ul></div></div></div></section>
+<div class="card"><h3>Firm</h3><p>For a CA or group handling several companies.</p><ul><li>Multiple companies</li><li>Team roles and audit trail</li><li>Industry add-ons when you need them</li></ul></div></div></div></section>
 
 <section class="alt"><div class="w"><h2>Questions</h2><p class="sub"></p>
 <details><summary>Do I have to leave TallyPrime?</summary><p>No. Desk adds to Tally. Your books stay in Tally and your CA keeps working as before.</p></details>
@@ -116,10 +116,10 @@ var rows=function(a){return a.map(function(r){return '<div class="row"><span>'+r
 var tag=function(c,t){return '<span class="tag '+c+'">'+t+'</span>'};
 var gross=Math.round(49000/(1-0.02)),tds=Math.round(gross*0.02);
 var D=[
-{t:"NEFT DR  MASUD RANA CONTRACTOR",a:"− 49,000",h:function(){return '<h4>Payment, contractor</h4>'+rows([["Party","Masud Rana Concrete Contractor"],["Paid from bank",inr(49000)],["Gross bill (grossed up)",inr(gross)],["TDS at 2%",inr(tds)],["Ledger in Tally",tag("ok","Found")],["Already booked?",tag("ok","No, safe to post")]])+'<div class="lab">The bank paid the net amount. Desk works out the gross and the TDS so the contractor ledger clears correctly.</div>'}},
+{t:"NEFT DR  SHARMA SERVICES",a:"− 49,000",h:function(){return '<h4>Payment, vendor with TDS</h4>'+rows([["Party","Sharma Services"],["Paid from bank",inr(49000)],["Gross bill (grossed up)",inr(gross)],["TDS at 2%",inr(tds)],["Ledger in Tally",tag("ok","Found")],["Already booked?",tag("ok","No, safe to post")]])+'<div class="lab">The bank paid the net amount. Desk works out the gross bill and the TDS so the vendor ledger clears correctly.</div>'}},
 {t:"UPI  AMAZON PAY",a:"− 1,299",h:function(){return '<h4>Payment, staff welfare</h4>'+rows([["Debit ledger","Staff Welfare Expenses"],["Paid from bank",inr(1299)],["TDS","Not applicable"],["Already booked?",tag("ok","No, safe to post")]])+'<div class="lab">Shopping and e-commerce payments go to the ledger you chose for them, once, as a rule.</div>'}},
 {t:"CASH WITHDRAWAL  PETTY CASH",a:"− 10,000",h:function(){return '<h4>Contra</h4>'+rows([["From","Bank account"],["To","Petty Cash"],["Amount",inr(10000)],["Already booked?",tag("ok","No, safe to post")]])+'<div class="lab">Moving money between your own bank and cash is a contra entry, not an expense.</div>'}},
-{t:"NEFT DR  MASUD RANA CONTRACTOR (again)",a:"− 49,000",h:function(){return '<h4>Payment, contractor</h4>'+rows([["Party","Masud Rana Concrete Contractor"],["Amount",inr(49000)],["Already booked?",tag("b","Yes, Payment #833")]])+'<div class="lab">Desk found this exact payment already in Tally, so it will not be posted a second time. The same check runs again just before sending.</div>'}}
+{t:"NEFT DR  SHARMA SERVICES (again)",a:"− 49,000",h:function(){return '<h4>Payment, vendor with TDS</h4>'+rows([["Party","Sharma Services"],["Amount",inr(49000)],["Already booked?",tag("b","Yes, Payment #833")]])+'<div class="lab">Desk found this exact payment already in Tally, so it will not be posted a second time. The same check runs again just before sending.</div>'}}
 ];
 var L=document.getElementById("lines"),O=document.getElementById("out");
 D.forEach(function(d,i){var b=document.createElement("button");b.innerHTML=d.t+'<small>'+d.a+'</small>';b.onclick=function(){[].forEach.call(L.children,function(x){x.className=""});b.className="on";O.innerHTML=d.h()};L.appendChild(b)});
