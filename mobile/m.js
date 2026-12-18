@@ -526,29 +526,35 @@
     <h3>Add a person</h3><div class="card" style="padding:12px"><input id="tmn" placeholder="User name"><select id="tmr"><option>staff</option><option>accountant</option><option>viewer</option><option>owner</option></select><input id="tmp" type="password" placeholder="Password (10 or more characters)" autocomplete="new-password"><button id="tmadd" class="btn primary">Add</button></div>
     <h3>Who did what</h3><div class="card">${au || '<div class="rw"><div class="hint">Nothing yet.</div></div>'}</div>`;
   }
-  const CN = { pc: null, comps: [], err: "" };
+  const CN = { pc: null, tally: false, comps: [], err: "", open: 0, check: "" };
   async function loadConnect() {
-    CN.err = ""; CN.comps = [];
+    CN.err = ""; CN.comps = []; CN.tally = false;
     const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } }).catch(() => null); CN.pc = r && r.ok ? !!(await r.json()).pc : false; setPill(CN.pc);
     if (!CN.pc) return;
-    try { CN.comps = C.parseNamed(await api(C.companiesReq()), "COMPANY").map((c) => c.name); } catch (e) { CN.err = e.message; }
+    try { CN.comps = C.parseNamed(await api(C.companiesReq()), "COMPANY").map((c) => c.name); CN.tally = true; } catch (e) { CN.err = e.message; }
+    if (CN.comps.length && !CN.comps.includes(S.company)) {   // first time: use the first open company, as the Entry page does
+      S.company = CN.comps[0]; ls.set("adm_company", S.company);
+      $("#company").innerHTML = CN.comps.map((n) => `<option ${n === S.company ? "selected" : ""}>${h(n)}</option>`).join("");
+      try { await loadLedgers(); } catch (e) { CN.err = e.message; }
+    }
   }
   function vConnect() {
-    const st = CN.pc ? '<span class="pill on">Connected</span>' : '<span class="pill off">Not connected</span>';
-    const cos = CN.pc ? (CN.comps.length ? CN.comps.map((n) => `<div class="cn-co"><span>${h(n)}</span><span class="pill on">${n === S.company ? "In use" : "Open in TallyPrime"}</span></div>`).join("") : `<div class="hint">${h(CN.err || "TallyPrime is reachable but no company is open.")}</div>`) : '<div class="hint">Connect the PC to see the companies open in TallyPrime.</div>';
-    return `<div class="cn-head"><h2>Connect TallyPrime</h2><p class="cn-sub">Link your office PC so entries and reports flow between this site and TallyPrime.</p></div>
-    <div class="cn-grid">
-      <div class="cn-card"><h3>Set up in three steps</h3>
-        <div class="cn-step"><b>1</b><div>Download the connector and save it on the PC that has TallyPrime.<br><button class="btn primary" data-dl="1" style="margin-top:8px">Download SravantixConnector.exe</button></div></div>
-        <div class="cn-step"><b>2</b><div>Open TallyPrime with your company loaded. In TallyPrime press F1 (Help), then Settings, Connectivity, Client/Server configuration, and set <i>TallyPrime acts as</i> to Both. Keep the port at 9000.</div></div>
-        <div class="cn-step"><b>3</b><div>Run the connector and sign in with the same login you use on this site. This page turns to Connected.</div></div>
-        <div class="hint">Windows may warn that the publisher is unknown, because the program is not signed yet. Choose More info, then Run anyway.</div></div>
-      <div class="cn-card"><div class="cn-state"><h3 style="margin:0">TallyPrime on your PC</h3>${st}</div>
-        <div class="hint" style="margin-bottom:6px">This site reads from TallyPrime:</div>
-        <ul class="cn-list"><li>Ledgers and groups</li><li>Vouchers and the Day Book</li><li>Reports: balances, outstanding, GST</li><li>Stock items</li></ul>
-        <div class="hint" style="margin-bottom:6px">Companies open in TallyPrime</div>${cos}
-        <button class="btn" data-cnre="1" style="margin-top:8px">Check again</button></div>
-    </div>`;
+    const chosen = CN.comps.includes(S.company);
+    const chip = (ok, label, on, off) => `<div class="cn-chip ${ok ? "ok" : "bad"}"><i></i>${label} · ${ok ? on : off}</div>`;
+    const done = [CN.pc, CN.pc, CN.tally && CN.comps.length > 0, chosen, !!CN.check];
+    const cur = CN.open || (done.findIndex((d) => !d) + 1) || 5;
+    const sel = CN.comps.length ? `<select id="cnco">${CN.comps.map((n) => `<option ${n === S.company ? "selected" : ""}>${h(n)}</option>`).join("")}</select>` : '<div class="hint">No company yet. Finish the earlier steps.</div>';
+    const steps = [
+      ["Download the connector", "Save it on the PC where TallyPrime runs.", `<div class="cn-file"><div><b>SravantixConnector.exe</b><div class="hint">Windows 10 or newer · about 12 MB</div></div><button class="btn primary" data-dl="1">Download</button></div><div class="hint">Windows may warn that the publisher is unknown, because the program is not signed yet. Choose More info, then Run anyway.</div>`],
+      ["Sign in to the connector", "Open it on that PC and sign in with the same login you use on this site.", `<div class="cn-file"><div><b>Open Sravantix Connector</b><div class="hint">Enter this site's address and your login. Your password is used once and is not kept on the PC.</div></div></div><div class="cn-live ${CN.pc ? "ok" : ""}">${CN.pc ? "Connector is online" : "Waiting for the connector to come online…"}</div>`],
+      ["Connect TallyPrime", "Let the connector reach TallyPrime on that PC.", `<div class="hint">In TallyPrime press F1 (Help), then Settings, Connectivity, Client/Server configuration. Set <i>TallyPrime acts as</i> to Both and keep the port at 9000. Open your company, then press Check again. The connector's Tally Configuration page can change the port.</div><div class="cn-live ${CN.tally ? "ok" : ""}">${CN.tally ? (CN.comps.length ? "TallyPrime is reachable" : "TallyPrime is reachable, but no company is open") : h(CN.err || (CN.pc ? "TallyPrime did not answer" : "Waiting for the connector"))}</div>`],
+      ["Choose your company", "Pick the company this site should work on.", sel + (chosen ? `<div class="cn-live ok">Using ${h(S.company)}</div>` : "")],
+      ["Check your books", "Read the ledgers once to make sure everything lines up.", `<button class="btn primary" data-cnchk="1" ${chosen ? "" : "disabled"}>Read ledgers now</button>${CN.check ? `<div class="cn-live ok">${h(CN.check)}</div>` : ""}<div class="hint" style="margin-top:8px">Entries are posted only after you review them. Staff entries wait for approval first.</div>`],
+    ];
+    return `<div class="cn-wrap"><div class="cn-head"><h2>Connect TallyPrime</h2><p class="cn-sub">Five short steps. About ten minutes.</p></div>
+      <div class="cn-chips">${chip(CN.pc, "Connector", "online", "offline")}${chip(CN.tally, "TallyPrime", "online", "offline")}${chip(chosen, "Company", "selected", "not selected")}<button class="btn" data-cnre="1" style="min-height:36px;padding:4px 12px">Check again</button></div>
+      <div class="cn-badge">Step ${cur} of 5</div>
+      ${steps.map((st, i) => `<div class="cn-item ${i + 1 === cur ? "open" : ""}"><div class="cn-top" data-cnopen="${i + 1}">${done[i] ? '<span class="cn-tick">✓</span>' : `<span class="cn-num">${i + 1}</span>`}<div><b>${st[0]}</b><div class="hint">${st[1]}</div></div></div>${i + 1 === cur ? `<div class="cn-body">${st[2]}</div>` : ""}</div>`).join("")}</div>`;
   }
   async function downloadConnector(t) {
     const label = t.textContent; t.disabled = true; t.textContent = "Preparing…";
@@ -565,7 +571,9 @@
       $("#v-approvals").innerHTML = vApprovals(); refreshQueue();
     }
     if (d.dl) { downloadConnector(t); return; }
-    if (d.cnre) { try { await loadConnect(); $("#v-connect").innerHTML = vConnect(); } catch (x) { banner(x.message, "bad"); } return; }
+    if (d.cnopen) { CN.open = +d.cnopen; $("#v-connect").innerHTML = vConnect(); return; }
+    if (d.cnchk) { t.disabled = true; try { await loadLedgers(); CN.check = S.ledgers.length + " ledgers read from " + S.company + "."; } catch (x) { CN.check = ""; banner(x.message, "bad"); } $("#v-connect").innerHTML = vConnect(); return; }
+    if (d.cnre) { CN.open = 0; try { await loadConnect(); $("#v-connect").innerHTML = vConnect(); } catch (x) { banner(x.message, "bad"); } return; }
     if (d.uemail) { const u = TM.data.users.find((x) => x.id === +d.uemail), v = prompt("Google e-mail for " + u.name + " (leave empty to remove)", u.email || ""); if (v !== null) teamAct("/api/team/update", { id: u.id, email: v }, "Saved."); }
     if (d.uphone) { const u = TM.data.users.find((x) => x.id === +d.uphone), v = prompt("Mobile number for " + u.name + " (leave empty to clear; they are signed out)", ""); if (v !== null) teamAct("/api/team/update", { id: u.id, phone: v }, "Saved."); }
     if (t.id === "tmgs") teamAct("/api/team/google", { client_id: $("#tmg").value }, "Saved. Reload the sign-in page to see the Google button.");
@@ -573,7 +581,7 @@
     if (d.uact) { const [id, a] = d.uact.split("|"); teamAct("/api/team/update", { id: +id, active: a === "1" }, "Saved."); }
     if (d.upw) { const pw = prompt("New password (10 or more characters)"); if (pw) teamAct("/api/team/update", { id: +d.upw, password: pw }, "Password changed. They are signed out."); }
   });
-  document.addEventListener("change", (e) => { const t = e.target; if (t.dataset && t.dataset.urole) teamAct("/api/team/update", { id: +t.dataset.urole, role: t.value }, "Saved."); });
+  document.addEventListener("change", (e) => { const t = e.target; if (t.id === "cnco") { S.company = t.value; ls.set("adm_company", S.company); $("#company").value = S.company; CN.check = ""; CN.open = 0; $("#company").onchange({ target: $("#company") }); $("#v-connect").innerHTML = vConnect(); return; } if (t.dataset && t.dataset.urole) teamAct("/api/team/update", { id: +t.dataset.urole, role: t.value }, "Saved."); });
 
   /* ---------- activity + to-do ---------- */
   function vActivity() {
