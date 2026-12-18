@@ -47,6 +47,17 @@ def add_user(name, role, pw):
     if not re.fullmatch(r"[A-Za-z0-9_.@-]{2,40}", name): raise ValueError("Name: letters, digits and . _ - @ only.")
     salt = secrets.token_hex(16)
     q("INSERT INTO users(name,role,salt,hash,created) VALUES(?,?,?,?,?)", (name, role, salt, hash_pw(pw, salt), time.time()))
+CONNECTOR_URL = os.environ.get("AD_CONNECTOR_URL") or "https://github.com/Sravsmadhav8793/sravantix-desk-deploy/releases/latest/download/SravantixConnector.exe"
+CONNECTOR_FILE = os.path.join(DATA, "SravantixConnector.exe")
+def connector_exe():
+    """Return the connector .exe; the first time, fetch it once from the release and keep a copy in the data folder."""
+    if os.path.exists(CONNECTOR_FILE): return open(CONNECTOR_FILE, "rb").read()
+    import urllib.request
+    if not CONNECTOR_URL.startswith("https://"): raise ValueError("connector address must be https")
+    blob = urllib.request.urlopen(urllib.request.Request(CONNECTOR_URL, headers={"User-Agent": "sravantix-desk"}), timeout=60).read(60_000_000)
+    if not (1_000_000 < len(blob) < 59_000_000 and blob[:2] == b"MZ"): raise ValueError("downloaded file is not a Windows program")
+    tmp = CONNECTOR_FILE + ".tmp"; open(tmp, "wb").write(blob); os.replace(tmp, CONNECTOR_FILE)
+    return blob
 def audit(user, role, ip, action, detail=""):
     q("INSERT INTO audit(ts,user,role,ip,action,detail) VALUES(?,?,?,?,?,?)", (time.time(), user, role, ip, action, str(detail)[:300]))
 
@@ -159,6 +170,14 @@ class H(http.server.BaseHTTPRequestHandler):
             us = [{"id": r[0], "name": r[1], "role": r[2], "active": bool(r[3])} for r in q("SELECT id,name,role,active FROM users ORDER BY name")]
             au = [{"ts": r[0], "user": r[1], "role": r[2], "ip": r[3], "action": r[4], "detail": r[5]} for r in q("SELECT ts,user,role,ip,action,detail FROM audit ORDER BY id DESC LIMIT 120")]
             return self._json({"users": us, "audit": au, "pc": pc_online(), "seen": AGENT["seen"]})
+        if path == "/api/connector":   # the Windows connector, served from this server (owner only)
+            if me["role"] != "owner": return self._send(403, b"Owner only.")
+            try: blob = connector_exe()
+            except Exception as e: return self._send(502, ("The connector is not ready on the server yet: %s" % e).encode())
+            audit(me["name"], me["role"], self.ip(), "connector downloaded", "%d bytes" % len(blob))
+            self.send_response(200); self.send_header("Content-Type", "application/octet-stream"); self.send_header("Content-Length", str(len(blob)))
+            self.send_header("Content-Disposition", 'attachment; filename="SravantixConnector.exe"'); self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff"); self.end_headers(); self.wfile.write(blob); return
         v = verdict(me["role"], "GET", path, b"")
         if v != "ok": return self._send(403, v.encode())
         code, ct, data = forward("GET", self.path, "", b"")
