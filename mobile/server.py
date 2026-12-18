@@ -19,7 +19,7 @@ os.makedirs(DATA, exist_ok=True)
 QFILE, TFILE, IFILE = os.path.join(DATA, "queue.json"), os.path.join(DATA, "todos.json"), os.path.join(DATA, "inbox.json")
 INBOX = os.path.realpath(os.environ.get("AD_INBOX") or os.path.join(os.path.expanduser("~"), "Downloads", "AccountingDesk-Inbox"))
 IMG_EXT = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
-FILE_EXT = dict(IMG_EXT, **{".pdf": "application/pdf", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xls": "application/vnd.ms-excel", ".csv": "text/csv", ".txt": "text/plain", ".tsv": "text/tab-separated-values"})
+FILE_EXT = dict(IMG_EXT, **{".pdf": "application/pdf", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xls": "application/vnd.ms-excel", ".csv": "text/csv", ".txt": "text/plain", ".tsv": "text/tab-separated-values", ".sta": "text/plain", ".mt940": "text/plain", ".940": "text/plain"})
 CATS = {"payment": "WhatsApp", "bank": "Bank statements", "invoice": "Invoices", "other": "Other"}
 try:
     for _d in ("WhatsApp", "Bank statements", "Invoices"): os.makedirs(os.path.join(INBOX, _d), exist_ok=True)   # so the folders are there to drop files into

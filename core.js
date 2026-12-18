@@ -197,8 +197,39 @@
 
   /* a statement saved as text (CSV, TSV, TXT, pipe or semicolon separated): read it as text so dates such as 01/12/2026 are never
    * re-interpreted as US month/day, and pick whichever separator gives the best result */
+
+  /* MT940 (SWIFT) statements: :61: lines are transactions, the :86: line after each is the narration */
+  function statementFromMt940(text) {
+    const lines = String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/);
+    const rows = []; let cur = null, prevBal = null, inOpen = false;
+    const amt = (s) => parseFloat(String(s).replace(",", ".")) || 0;
+    const signed = (cd, a) => (/^D/i.test(cd) ? -1 : 1) * amt(a);
+    const flush = () => { if (cur) { cur.narr = (cur.narr || cur.ref || "Bank entry").replace(/\s+/g, " ").trim(); rows.push(cur); cur = null; } };
+    for (const raw of lines) {
+      const ln = raw.replace(/\s+$/, "");
+      let m;
+      if ((m = ln.match(/^:6[0M]F?:([CD])(\d{6})[A-Z]{3}([\d,]+)/)) || (m = ln.match(/^:60[FM]:([CD])(\d{6})[A-Z]{3}([\d,]+)/))) { if (prevBal === null) prevBal = signed(m[1], m[3]); continue; }
+      if ((m = ln.match(/^:61:(\d{2})(\d{2})(\d{2})(?:\d{4})?(R?[CD])[A-Z]?([\d,]+)N[A-Z0-9]{3}([^/\r\n]*)(?:\/\/(.*))?/))) {
+        flush();
+        const yy = +m[1], year = yy >= 70 ? 1900 + yy : 2000 + yy;
+        const credit = /C$/.test(m[4]) !== /^R/.test(m[4]);   // RC / RD are reversals: the sign flips
+        const a = amt(m[5]);
+        cur = { date: `${year}-${m[2]}-${m[3]}`, narr: "", ref: (m[6] || "").trim() === "NONREF" ? "" : (m[6] || "").trim(), dr: credit ? 0 : a, cr: credit ? a : 0 };
+        continue;
+      }
+      if (/^:86:/.test(ln)) { if (cur) cur.narr = ln.slice(4); continue; }
+      if (/^:(62[FM]|64|65):/.test(ln)) { flush(); continue; }
+      if (/^:\d{2}[A-Z]?:/.test(ln)) { flush(); continue; }
+      if (cur && ln && !ln.startsWith("-")) cur.narr += " " + ln;  // wrapped :86: lines
+    }
+    flush();
+    if (!rows.length) throw new Error("No transactions found in this MT940 file.");
+    return { rows, opening: prevBal };
+  }
+  const looksMt940 = (t) => /(^|\n):20:/.test(t) && /(^|\n):61:/.test(t);
   function statementFromText(text) {
     const t = String(text || "").replace(/^\uFEFF/, "");
+    if (looksMt940(t)) return statementFromMt940(t);
     let best = null, lastErr = null, emptyErr = null;
     for (const d of [",", "\t", "|", ";"]) {
       try { const p = parseStatement(parseCsv(t, d)); if (!p.rows.length) emptyErr = new Error("Found the columns but no transaction lines. Check the date format in the file."); else if (!best || p.rows.length > best.rows.length) best = p; } catch (e) { lastErr = e; }
@@ -210,7 +241,7 @@
     const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
     try { return new TextDecoder("utf-8", { fatal: true }).decode(u8); } catch (e) { return new TextDecoder("windows-1252").decode(u8); }
   }
-  const isTextStatement = (name) => /\.(csv|txt|tsv|prn|dsv|dat)$/i.test(String(name || ""));
+  const isTextStatement = (name) => /\.(csv|txt|tsv|prn|dsv|dat|sta|mt940|940|swi|mt)$/i.test(String(name || ""));
 
   function rulesFromCsv(text) {
     const rows = parseCsv(text);
@@ -405,7 +436,7 @@
 
   return {
     SUSPENSE, DEFAULT_TDS_LEDGER,
-    parseDate, num, parseStatement, statementFromText, decodeText, isTextStatement, extractRef, ensureRef, guessPayee, matchRule, parseCsv, toCsv, rulesFromCsv, rulesToCsv,
+    parseDate, num, parseStatement, statementFromText, statementFromMt940, decodeText, isTextStatement, extractRef, ensureRef, guessPayee, matchRule, parseCsv, toCsv, rulesFromCsv, rulesToCsv,
     proposeRow, tdsFor, linesFor, esc, voucherXml, ledgerXml, companiesReq, ledgersReq, balancesReq, stockReq, parseStock, groupsReq, vouchersReq, parseBalances,
     decode, parseNamed, parseVouchers, parseImportResponse, dedupe,
   };
