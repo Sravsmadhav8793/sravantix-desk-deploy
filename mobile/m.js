@@ -527,7 +527,7 @@
     <h3>Add a person</h3><div class="card" style="padding:12px"><input id="tmn" placeholder="User name"><select id="tmr"><option>staff</option><option>accountant</option><option>viewer</option><option>owner</option></select><input id="tmp" type="password" placeholder="Password (10 or more characters)" autocomplete="new-password"><button id="tmadd" class="btn primary">Add</button></div>
     <h3>Who did what</h3><div class="card">${au || '<div class="rw"><div class="hint">Nothing yet.</div></div>'}</div>`;
   }
-  const CN = { pc: null, tally: false, comps: [], err: "", open: 0, check: "" };
+  const CN = { pc: null, tally: false, comps: [], err: "", open: 0, check: "", sync: null };
   async function loadConnect() {
     CN.err = ""; CN.comps = []; CN.tally = false;
     const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } }).catch(() => null); CN.pc = r && r.ok ? !!(await r.json()).pc : false; setPill(CN.pc);
@@ -544,19 +544,40 @@
     const chip = (ok, label, on, off) => `<div class="cn-chip ${ok ? "ok" : "bad"}"><i></i>${label} · ${ok ? on : off}</div>`;
     const done = [CN.pc, CN.pc, CN.tally && CN.comps.length > 0, chosen, !!CN.check];
     const cur = CN.open || (done.findIndex((d) => !d) + 1) || 5;
-    const sel = CN.comps.length ? `<select id="cnco">${CN.comps.map((n) => `<option ${n === S.company ? "selected" : ""}>${h(n)}</option>`).join("")}</select>` : '<div class="hint">No company yet. Finish the earlier steps.</div>';
+    const sel = CN.comps.length ? CN.comps.map((n, i) => `<div class="cn-co"><div class="cn-coi">▦</div><div><b>${h(n)}</b><div class="hint">Available in Gateway of TallyPrime</div></div><button class="btn ${n === S.company ? "" : "primary"}" data-cncon="${i}">${n === S.company ? "Selected" : "Connect"}</button></div>`).join("") : '<div class="hint">No company yet. Finish the earlier steps.</div>';
+    const sy = CN.sync || { st: "idle", stage: 0, pct: 0 }, labels = ["Preparing", "Masters", "Vouchers", "Done"];
+    const syncBody = !chosen ? '<div class="hint">Choose a company first.</div>' : sy.st === "idle" || sy.st === "cancel" ? `${sy.st === "cancel" ? '<div class="cn-live">Cancelled.</div>' : ""}<button class="btn primary" data-cnsync="1">Start check</button>` : sy.st === "done" ? `<div class="cn-live ok">${h(CN.check)}</div><button class="btn" data-cnsync="1" style="margin-top:8px">Check again</button>` : `<div class="cn-steps">${labels.map((l, i) => `<div class="${i < sy.stage ? "dn" : i === sy.stage ? "on" : ""}"><i>${i < sy.stage ? "✓" : ""}</i>${l}</div>`).join("")}</div><div class="cn-bar"><div style="width:${sy.pct}%"></div></div><div class="cn-live">${h(sy.msg || "")} · ${sy.pct}%</div><div class="cn-act"><button class="btn" data-cnpause="1">${sy.st === "pause" ? "Resume" : "Pause"}</button><button class="btn" data-cncancel="1">Cancel</button></div>`;
     const steps = [
       ["Download the connector", "Save it on the PC where TallyPrime runs.", `<div class="cn-file"><div><b>SravantixConnector.exe</b><div class="hint">Windows 10 or newer · about 12 MB</div></div><button class="btn primary" data-dl="1">Download</button></div><div class="hint">Windows may warn that the publisher is unknown, because the program is not signed yet. Choose More info, then Run anyway.</div>`],
       ["Sign in to the connector", "Open it on that PC and sign in. Or choose Continue with Google in the connector, then type the code it shows here.", `<div class="cn-file"><div><b>Open Sravantix Connector</b><div class="hint">Sign in with your login, or choose Continue with Google. Your password is used once and is not kept on the PC.</div></div></div>
         <div class="hint" style="margin:10px 0 4px">Signed in with Google in the connector? Type the code shown on the PC:</div><div class="cn-pair"><input id="cncode" placeholder="ABCD-2345" maxlength="9" autocapitalize="characters" autocomplete="off"><button class="btn primary" data-cnpair="1">Approve</button></div><div id="cnpm" class="cn-live"></div><div class="cn-live ${CN.pc ? "ok" : ""}">${CN.pc ? "Connector is online" : "Waiting for the connector to come online…"}</div>`],
       ["Connect TallyPrime", "Let the connector reach TallyPrime on that PC.", `<div class="hint">In TallyPrime press F1 (Help), then Settings, Connectivity, Client/Server configuration. Set <i>TallyPrime acts as</i> to Both and keep the port at 9000. Open your company, then press Check again. The connector's Tally Configuration page can change the port.</div><div class="cn-live ${CN.tally ? "ok" : ""}">${CN.tally ? (CN.comps.length ? "TallyPrime is reachable" : "TallyPrime is reachable, but no company is open") : h(CN.err || (CN.pc ? "TallyPrime did not answer" : "Waiting for the connector"))}</div>`],
       ["Choose your company", "Pick the company this site should work on.", sel + (chosen ? `<div class="cn-live ok">Using ${h(S.company)}</div>` : "")],
-      ["Check your books", "Read the ledgers once to make sure everything lines up.", `<button class="btn primary" data-cnchk="1" ${chosen ? "" : "disabled"}>Read ledgers now</button>${CN.check ? `<div class="cn-live ok">${h(CN.check)}</div>` : ""}<div class="hint" style="margin-top:8px">Entries are posted only after you review them. Staff entries wait for approval first.</div>`],
+      ["Check your books", "Read your ledgers and the last 30 days of vouchers to make sure everything lines up.", syncBody + '<div class="hint" style="margin-top:8px">This only reads from TallyPrime. Entries are posted only after you review them. Staff entries wait for approval first.</div>'],
     ];
     return `<div class="cn-wrap"><div class="cn-head"><h2>Connect TallyPrime</h2><p class="cn-sub">Five short steps. About ten minutes.</p></div>
       <div class="cn-chips">${chip(CN.pc, "Connector", "online", "offline")}${chip(CN.tally, "TallyPrime", "online", "offline")}${chip(chosen, "Company", "selected", "not selected")}<button class="btn" data-cnre="1" style="min-height:36px;padding:4px 12px">Check again</button></div>
       <div class="cn-badge">Step ${cur} of 5</div>
       ${steps.map((st, i) => `<div class="cn-item ${i + 1 === cur ? "open" : ""}"><div class="cn-top" data-cnopen="${i + 1}">${done[i] ? '<span class="cn-tick">✓</span>' : `<span class="cn-num">${i + 1}</span>`}<div><b>${st[0]}</b><div class="hint">${st[1]}</div></div></div>${i + 1 === cur ? `<div class="cn-body">${st[2]}</div>` : ""}</div>`).join("")}</div>`;
+  }
+  async function runSync() {
+    const me = CN.sync = { st: "run", stage: 0, pct: 3, msg: "Preparing your workspace" }; CN.check = "";
+    const draw = () => { if (D.view === "connect") $("#v-connect").innerHTML = vConnect(); };
+    const gate = async () => { while (me.st === "pause" && CN.sync === me) await new Promise((r) => setTimeout(r, 400)); return CN.sync === me && me.st === "run"; };
+    draw();
+    try {
+      const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } }); if (!r.ok || !(await r.json()).pc) throw new Error("The connector is offline.");
+      me.stage = 1; me.pct = 10; me.msg = "Reading ledgers"; draw(); if (!(await gate())) return;
+      await loadLedgers(); const nl = S.ledgers.length; me.pct = 45; me.stage = 2; me.msg = "Reading vouchers"; draw();
+      const end = today(); let nv = 0;
+      for (let i = 0; i < 3; i++) {
+        if (!(await gate())) return;
+        nv += C.parseVouchers(await api(C.vouchersReq(S.company, dayShift(end, -(i + 1) * 10), dayShift(end, -i * 10)))).length;
+        me.pct = 45 + Math.round(((i + 1) / 3) * 50); me.msg = "Reading vouchers (" + (i + 1) + " of 3)"; draw();
+      }
+      if (!(await gate())) return;
+      me.stage = 4; me.pct = 100; me.st = "done"; CN.check = nl + " ledgers and about " + nv + " vouchers (last 30 days) read from " + S.company + "."; draw();
+    } catch (x) { if (CN.sync === me) { CN.sync = null; banner(x.message, "bad"); draw(); } }
   }
   async function downloadConnector(t) {
     const label = t.textContent; t.disabled = true; t.textContent = "Preparing…";
@@ -565,6 +586,9 @@
   }
   async function loadTeam() { TM.data = await apiJ("/api/team"); }
   async function teamAct(path, body, ok) { try { await apiJ(path, body); TM.msg = ok || ""; await loadTeam(); } catch (e) { TM.msg = ""; banner(e.message, "bad"); } $("#v-team").innerHTML = vTeam(); }
+  document.addEventListener("click", (e) => {   // step headers on the Connect page are not buttons
+    const hd = e.target.closest(".cn-top"); if (hd && hd.dataset.cnopen) { CN.open = +hd.dataset.cnopen; $("#v-connect").innerHTML = vConnect(); }
+  });
   document.addEventListener("click", async (e) => {
     const t = e.target.closest("button"); if (!t || !S.cloud) return; const d = t.dataset;
     if (d.ap || d.rj) {
@@ -574,8 +598,10 @@
     }
     if (d.dl) { downloadConnector(t); return; }
     if (d.cnpair) { const m = $("#cnpm"); m.className = "cn-live"; m.textContent = "Checking…"; const r = await fetch("/api/pair/approve", { method: "POST", headers: { "Content-Type": "application/json", "X-PIN": S.pin }, body: JSON.stringify({ code: $("#cncode").value }) }).catch(() => null); if (r && r.ok) { m.className = "cn-live ok"; m.textContent = "Approved. The connector will sign in within a few seconds."; setTimeout(async () => { try { await loadConnect(); $("#v-connect").innerHTML = vConnect(); } catch {} }, 6000); } else m.textContent = r ? await r.text() : "Cannot reach the server."; return; }
-    if (d.cnopen) { CN.open = +d.cnopen; $("#v-connect").innerHTML = vConnect(); return; }
-    if (d.cnchk) { t.disabled = true; try { await loadLedgers(); CN.check = S.ledgers.length + " ledgers read from " + S.company + "."; } catch (x) { CN.check = ""; banner(x.message, "bad"); } $("#v-connect").innerHTML = vConnect(); return; }
+    if (d.cncon) { const n = CN.comps[+d.cncon]; if (!n) return; S.company = n; ls.set("adm_company", S.company); $("#company").value = S.company; CN.check = ""; CN.sync = null; CN.open = 5; try { $("#company").onchange({ target: $("#company") }); } catch {} $("#v-connect").innerHTML = vConnect(); return; }
+    if (d.cnsync) { runSync(); return; }
+    if (d.cnpause) { if (CN.sync) { CN.sync.st = CN.sync.st === "pause" ? "run" : "pause"; $("#v-connect").innerHTML = vConnect(); } return; }
+    if (d.cncancel) { if (CN.sync) { CN.sync.st = "cancel"; $("#v-connect").innerHTML = vConnect(); } return; }
     if (d.cnre) { CN.open = 0; try { await loadConnect(); $("#v-connect").innerHTML = vConnect(); } catch (x) { banner(x.message, "bad"); } return; }
     if (d.uemail) { const u = TM.data.users.find((x) => x.id === +d.uemail), v = prompt("Google e-mail for " + u.name + " (leave empty to remove)", u.email || ""); if (v !== null) teamAct("/api/team/update", { id: u.id, email: v }, "Saved."); }
     if (d.uphone) { const u = TM.data.users.find((x) => x.id === +d.uphone), v = prompt("Mobile number for " + u.name + " (leave empty to clear; they are signed out)", ""); if (v !== null) teamAct("/api/team/update", { id: u.id, phone: v }, "Saved."); }
