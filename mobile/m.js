@@ -881,6 +881,69 @@
   });
   document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.dataset && e.target.dataset.prove) { e.preventDefault(); e.target.click(); } });
 
+  /* ---------- contractor payment run: several payments, net of TDS, one preview, one yes ---------- */
+  const PRN = { lines: null, date: "", bank: "", preview: false, msg: "", bad: false };
+  function prnInit() {
+    if (PRN.lines) return;
+    const c = R.contractors(D.ledgers, D.vouchers, D.fy.from, today(), /^tds\b/i);
+    PRN.lines = c.rows.slice(0, 40).map((x) => ({ name: x.name, net: "", rate: String(Math.round(x.rate * 100) / 100 || ""), on: false, last: x.last }));
+    PRN.date = today(); PRN.bank = PRN.bank || ls.get("adm_bank", "") || (S.banks[0] || {}).name || "";
+  }
+  const prnOpts = () => ({ date: PRN.date, bank: PRN.bank, tdsLedger: S.prof.tdsLedger || "", ledgerNames: S.set, vouchers: D.vouchers, sentRefs: new Set(ls.get("payrun_sent", [])) });
+  function vPayrun() {
+    prnInit();
+    const banks = (S.banks.length ? S.banks : S.ledgers).map((l) => l.name), opts = prnOpts();
+    const sel = PRN.lines.filter((l) => l.on), rows = PRN.preview ? PayRun.prepare(sel, opts) : [], tot = PayRun.totals(rows);
+    const msg = PRN.msg ? `<div class="card" style="padding:10px 14px;color:var(--${PRN.bad ? "bad" : "ok"})">${h(PRN.msg)}</div>` : "";
+    const lineHtml = PRN.lines.map((l, i) => `<div class="brk"><div class="top"><div><input type="checkbox" data-pri="${i}" ${l.on ? "checked" : ""} style="margin-right:8px"><b>${h(l.name)}</b>${l.last ? ` <small>last paid ${dmy(l.last)}</small>` : ""}</div></div>
+      ${l.on ? `<div class="row2"><label style="margin:6px 0 0">Amount paid (net of TDS)<input data-prn="${i}" inputmode="decimal" value="${h(l.net)}" placeholder="0"></label><label style="margin:6px 0 0">TDS %<input data-prr="${i}" inputmode="decimal" value="${h(l.rate)}" placeholder="0"></label></div>` : ""}</div>`).join("");
+    const prev = !PRN.preview ? "" : `<h3>Preview</h3><div class="card">${rows.map((r) => `<div class="rw"><div>${h(r.name)}<small>Pay ${money(r.net)} · TDS ${money(r.tds)} · gross ${money(r.gross)}${r.problems.length ? " · " + h(r.problems.join(" ")) : ""}${r.duplicate ? " · " + h(r.duplicate) : ""}</small></div><div class="r ${r.ok && !r.duplicate ? "" : "dr-c"}">${r.ok ? (r.duplicate ? "Duplicate?" : "Ready") : "Fix"}</div></div>`).join("") || '<div class="rw"><div class="hint">Tick at least one contractor and enter the amount.</div></div>'}
+      <div class="rw"><div><b>Total</b><small>${tot.n} payments</small></div><div class="r"><b>${money(tot.net)}</b><small>TDS ${money(tot.tds)} · gross ${money(tot.gross)}</small></div></div></div>
+      <div class="dim">The amount you enter is what leaves the bank. TDS is worked out on top (gross = amount ÷ (1 − rate)), the same way Bank Match does it, and posted as a Journal beside each payment.</div>
+      <div class="stickybar"><button class="btn primary big" id="prnsend" style="margin:0" ${rows.length && rows.every((r) => r.ok) ? "" : "disabled"}>${S.dry ? "Dry run " : "Send "}${tot.n} payments to Tally</button></div>`;
+    return `<h3>Contractor payment run</h3><div class="dim" style="margin:0 0 10px">Pick the contractors you are paying this week, enter what you transfer to each, check the preview, and send them together. Nothing is posted until you confirm.</div>${msg}
+      <div class="card"><div class="row2"><label>Payment date<input type="date" id="prnDate" value="${h(PRN.date)}"></label><label>Bank ledger<select id="prnBank">${banks.map((n) => `<option ${n === PRN.bank ? "selected" : ""}>${h(n)}</option>`).join("")}</select></label></div>
+      <label class="chk"><input type="checkbox" id="prnDry" ${S.dry ? "checked" : ""}> Dry run (nothing is sent)</label></div>
+      <h3>Contractors (from your TDS history)</h3><div class="card">${lineHtml || '<div class="rw"><div class="hint">No contractors with TDS yet. Add one below.</div></div>'}</div>
+      <div class="card"><label>Add another party<input id="prnAdd" list="prnlist" placeholder="Start typing a ledger"></label><datalist id="prnlist">${S.ledgers.slice(0, 1500).map((l) => `<option value="${h(l.name)}">`).join("")}</datalist><button class="btn" id="prnAddBtn">Add</button></div>
+      <button class="btn primary big" id="prnPrev" style="margin-top:10px">Preview</button>${prev}`;
+  }
+  document.addEventListener("change", (e) => {
+    const d = e.target.dataset || {}, id = e.target.id;
+    if (d.pri !== undefined) { PRN.lines[+d.pri].on = e.target.checked; PRN.preview = false; rerender(); }
+    if (d.prn !== undefined) { PRN.lines[+d.prn].net = e.target.value.trim(); PRN.preview = false; }
+    if (d.prr !== undefined) { PRN.lines[+d.prr].rate = e.target.value.trim(); PRN.preview = false; }
+    if (id === "prnDate") { PRN.date = e.target.value; PRN.preview = false; }
+    if (id === "prnBank") { PRN.bank = e.target.value; ls.set("adm_bank", PRN.bank); PRN.preview = false; }
+    if (id === "prnDry") { S.dry = e.target.checked; ls.set("adm_dry", S.dry); rerender(); }
+  });
+  document.addEventListener("click", async (e) => {
+    const id = e.target.id; if (!["prnPrev", "prnsend", "prnAddBtn"].includes(id)) return;
+    if (id === "prnAddBtn") { const n = $("#prnAdd").value.trim(); if (!n) return; if (!S.set.has(n)) { PRN.msg = "That ledger is not in Tally."; PRN.bad = true; rerender(); return; } const ex = PRN.lines.find((l) => l.name === n); if (ex) ex.on = true; else PRN.lines.unshift({ name: n, net: "", rate: "", on: true, last: "" }); PRN.msg = ""; PRN.preview = false; rerender(); return; }
+    if (id === "prnPrev") { PRN.msg = ""; PRN.preview = true; rerender(); return; }
+    // send
+    const opts = prnOpts(), rows = PayRun.prepare(PRN.lines.filter((l) => l.on), opts);
+    if (!rows.length || rows.some((r) => !r.ok)) { PRN.msg = "Fix the lines marked Fix first."; PRN.bad = true; rerender(); return; }
+    const dups = rows.filter((r) => r.duplicate);
+    if (dups.length && !confirm(`${dups.length} payment(s) look like duplicates:\n${dups.map((r) => r.name + ": " + r.duplicate).join("\n")}\n\nSend them anyway?`)) return;
+    const t = PayRun.totals(rows);
+    if (!confirm(`${S.dry ? "DRY RUN. " : ""}Send ${t.n} payments to Tally?\nTotal leaving the bank: ${money(t.net)}\nTDS: ${money(t.tds)}`)) return;
+    const btn = $("#prnsend"); if (btn) btn.disabled = true;
+    try {
+      const sent = ls.get("payrun_sent", []); let n = 0;
+      for (const r of rows) {
+        for (const v of PayRun.vouchersFor(r, opts)) {
+          const meta = { type: v.type, date: v.date, amount: v.lines[0].amount, party: r.name, ref: v.reference, company: S.company };
+          if (S.dry) S.log.unshift(Object.assign({ t: new Date().toISOString(), status: "dry" }, meta)); else await apiJ("/api/queue", { meta, xml: C.voucherXml(v, S.company) });
+        }
+        if (!S.dry) sent.push(r.ref); n++;
+      }
+      if (!S.dry) ls.set("payrun_sent", sent.slice(-500)); ls.set("adm_log", S.log.slice(0, 60));
+      PRN.lines.forEach((l) => { if (l.on) { l.on = false; l.net = ""; } }); PRN.preview = false; PRN.msg = S.dry ? `Dry run: ${n} payments built, nothing sent.` : `Sent ${n} payments to the queue. See Activity for their status.`; PRN.bad = false; refreshQueue();
+    } catch (err) { PRN.msg = err.message; PRN.bad = true; }
+    rerender();
+  });
+
   /* ---------- rules that learn: remember a ledger the user chose for a bank line ---------- */
   function learnLine(r) {
     if (r.ledger0 === undefined || !r.ledger || r.ledger === r.ledger0) return "";
@@ -1038,7 +1101,7 @@
   });
   document.addEventListener("change", (e) => { const t = e.target; if (D.view !== "setup") return; if (t.id === "wzT") { WZ.d.addons.tds = t.checked; } else if (t.dataset.wza) { WZ.d.addons[t.dataset.wza] = t.checked; } else if (t.id === "wzL") { const m = $("#wzLm"); if (m) m.innerHTML = t.value.trim() && !S.set.has(t.value.trim()) ? '<span class="dr-c">That ledger is not in this Tally company.</span>' : ""; } else if (t.dataset.wzc) { const sm = t.parentElement.querySelector("small"), v = t.value.trim(); if (sm) { sm.textContent = !v ? "" : S.set.has(v) ? "found in Tally" : "not in Tally"; sm.className = !v || S.set.has(v) ? "" : "dr-c"; } } });
 
-  const VIEWS = { reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, gst: vGst, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors, rules: vRules, setup: vSetup };
+  const VIEWS = { payrun: vPayrun, reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, gst: vGst, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors, rules: vRules, setup: vSetup };
 
   /* ---------- inbox: WhatsApp payment photos, bank statements, invoices ---------- */
   const PH = { data: null, cat: "all", st: "new", urls: {}, msg: "" };
@@ -1436,7 +1499,7 @@
 
   /* icons on the bottom tabs */
   (function () {
-    const P = { gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
+    const P = { payrun: "M3 7h18v10H3V7zM3 11h18M7 15h3", gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
     document.querySelectorAll("#tabs button").forEach((b) => { const d = P[b.dataset.v]; if (!d) return; b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg><span>${b.textContent}</span>`; });
   })();
 
@@ -1573,7 +1636,7 @@
 
 /* ---- Overview quick-launch hub (built from the visible navigation, so it follows roles and add-ons) ---- */
 (() => {
-  const CAT = { entry: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
+  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
   const TONE = { Money: "t1", Insights: "t2", Setup: "t3" };
   const SV = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const FB = { dev: SV('<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>'), todo: SV('<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'), rules: SV('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'), setup: SV('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3h0a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5h0a1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8v0a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>') };
