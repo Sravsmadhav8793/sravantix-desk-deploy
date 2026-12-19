@@ -1572,7 +1572,8 @@
 
   function sGstr1() {
     const m = gbMonthly(), t = GB().total(m.rows), rows = m.rows.filter((r) => r.invoices || r.notes || r.tax || r.taxable);
-    return `<h3>GSTR-1: outward supplies as booked</h3>${unknownNote(m.unknown)}${rows.length ? gtable(["Month", "Invoices", "Taxable", "CGST", "SGST", "IGST"], rows.map((r) => [mlabel(r.month), r.invoices + (r.notes ? ` (+${r.notes} notes)` : ""), money0(r.taxable), money0(r.cgst), money0(r.sgst), money0(r.igst)]), ["FY total", t.invoices, money0(t.taxable), money0(t.cgst), money0(t.sgst), money0(t.igst)]) + csvBtn("gstr1") : '<div class="card"><div class="rw"><div class="hint">No sales found in this financial year.</div></div></div>'}
+    const noTax = t.invoices > 0 && t.tax === 0;
+    return `<h3>GSTR-1: outward supplies as booked</h3>${unknownNote(m.unknown)}${noTax ? `<div class="warn">${t.invoices} sales found, but none of them has a line on an output GST ledger. Either these sales carry no GST, or the tax ledgers are not recognised. Open E-Ledgers to see which GST ledgers Desk found, and set their names in Setup if one is missing.</div>` : ""}${rows.length ? gtable(["Month", "Invoices", "Taxable", "CGST", "SGST", "IGST"], rows.map((r) => [mlabel(r.month), r.invoices + (r.notes ? ` (+${r.notes} notes)` : ""), money0(r.taxable), money0(r.cgst), money0(r.sgst), money0(r.igst)]), ["FY total", t.invoices, money0(t.taxable), money0(t.cgst), money0(t.sgst), money0(t.igst)]) + csvBtn("gstr1") : '<div class="card"><div class="rw"><div class="hint">No sales found in this financial year.</div></div></div>'}
       ${gnote("Worked out from the Sales and Credit Note vouchers in Tally. It has no customer GSTIN or item data, so the B2B, B2C and HSN tables cannot be built here. Compare these totals with the GSTR-1 summary on the portal before you file. Nothing is filed from Desk.")}`;
   }
   function sGstr3b() {
