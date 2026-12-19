@@ -944,6 +944,32 @@
     rerender();
   });
 
+  /* ---------- voice entry: speak a sentence, the form is filled in, you check it and save ---------- */
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR) $("#voiceBox").hidden = false;
+  let voiceRec = null;
+  function voiceFill(text) {
+    const msg = $("#voiceMsg"), r = window.Voice.parse(text, today());
+    if (!r || r.error) { msg.className = "warn bad"; msg.textContent = (r && r.error ? r.error : "I did not catch that.") + (text ? ` I heard: "${text}"` : ""); return; }
+    setType(r.type); $("#date").value = r.date;
+    $("#amount").value = String(r.amount); $("#amount").dispatchEvent(new Event("input", { bubbles: true }));
+    const led = bestLedger(r.party); $("#party").value = led || r.party; $("#party").dispatchEvent(new Event("input", { bubbles: true }));
+    if (r.mode) { const want = (S.banks.length ? S.banks : S.ledgers).find((l) => (r.mode === "cash") === /cash/i.test(l.name)); if (want) $("#bank").value = want.name; }
+    if (r.narration) $("#narr").value = r.narration;
+    msg.className = "hint"; msg.textContent = `Heard: "${r.heard}". ${led ? "" : `No ledger matched "${r.party}". Pick the ledger yourself. `}Check everything, then press the button below to save.`;
+  }
+  $("#micBtn").onclick = () => {
+    const msg = $("#voiceMsg");
+    if (voiceRec) { try { voiceRec.stop(); } catch {} return; }
+    const rec = new SR(); voiceRec = rec; rec.lang = "en-IN"; rec.interimResults = false; rec.maxAlternatives = 1;
+    $("#micBtn").textContent = "Listening… tap to stop"; msg.className = "hint"; msg.textContent = "Listening.";
+    let got = "";
+    rec.onresult = (e) => { got = e.results[0][0].transcript; };
+    rec.onerror = (e) => { msg.className = "warn bad"; msg.textContent = e.error === "not-allowed" ? "Microphone permission was refused. Allow it in the browser settings, or type the entry." : "Voice did not work (" + e.error + "). Type the entry instead."; };
+    rec.onend = () => { voiceRec = null; $("#micBtn").textContent = "Speak an entry"; if (got) voiceFill(got); };
+    try { rec.start(); } catch { voiceRec = null; $("#micBtn").textContent = "Speak an entry"; }
+  };
+
   /* ---------- rules that learn: remember a ledger the user chose for a bank line ---------- */
   function learnLine(r) {
     if (r.ledger0 === undefined || !r.ledger || r.ledger === r.ledger0) return "";
