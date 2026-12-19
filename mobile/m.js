@@ -1304,3 +1304,13 @@
   document.addEventListener("input", (e) => { if (e.target.matches("#hub input")) { q = e.target.value; fill(document.getElementById("hub")); } });
   new MutationObserver(() => { const hub = document.getElementById("hub"); if (hub && !hub.dataset.on) build(); }).observe(document.documentElement, { childList: true, subtree: true });
 })();
+
+/* sign-in preview: the sample payment can be approved and undone (sample data only) */
+(() => {
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("#gdBtn"); if (!b) return;
+    const posted = b.dataset.p !== "1"; b.dataset.p = posted ? "1" : "";
+    b.textContent = posted ? "In TallyPrime. Undo" : "Approve"; b.classList.toggle("done", posted);
+    for (const id of ["gdBadge", "gdRow"]) { const x = document.getElementById(id); if (x) { x.textContent = posted ? "Posted" : "Waiting"; x.className = "gbadge " + (posted ? "p" : "w"); } }
+  });
+})();

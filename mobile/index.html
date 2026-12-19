@@ -8,24 +8,22 @@
 
 <section id="gate" hidden>
   <div class="gpanel" id="gpanel" hidden>
-    <span class="gorb o1"></span><span class="gorb o2"></span><span class="ggrid"></span>
-    <div class="gin">
-      <div class="gbrand"><span class="gmark">S</span> Sravantix Desk</div>
-      <span class="gtag"><i></i> Works with TallyPrime</span>
-      <h1>Your TallyPrime books, from any device</h1>
-      <p>Enter vouchers, match bank statements and read reports from your phone or laptop. Everything is posted into TallyPrime on your office PC.</p>
-      <div class="gfeat">
-        <div><span class="fi f1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span><b>Entries from your phone</b><small>Payments, receipts, sales and purchases</small></div>
-        <div><span class="fi f2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h6"/><path d="M16 15l2 2 4-4"/></svg></span><b>Bank statement matching</b><small>Excel, CSV and text PDF statements</small></div>
-        <div><span class="fi f3"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.500-3.300 8-8 9-4.700-1-8-4.500-8-9V6z"/><path d="M8.500 12l2.500 2.500 4.500-5"/></svg></span><b>Approval before posting</b><small>Staff entries wait for you to review</small></div>
-        <div><span class="fi f4"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span><b>Live reports</b><small>Read straight from your TallyPrime books</small></div>
+    <div class="gin2">
+      <div class="gh"><h2>Your TallyPrime books, from any device</h2><p>Enter vouchers, match bank statements and read reports from your phone or laptop. Everything is posted into TallyPrime on your office PC.</p></div>
+      <div class="gdemo">
+        <div class="gphone">
+          <div class="gpt"><span>Payment</span><span class="gbadge w" id="gdBadge">Waiting</span></div>
+          <div class="gamt">&#8377;48,500</div>
+          <div class="gkv"><span>Paid to</span><b>Packaging</b></div><div class="gkv"><span>From</span><b>Bank</b></div><div class="gkv"><span>Entered by</span><b>Staff</b></div>
+          <button type="button" class="gapp" id="gdBtn">Approve</button>
+        </div>
+        <div class="gtable">
+          <div class="gth"><b>Today&#8217;s entries</b><span>Sample entries</span></div>
+          <div class="gscroll"><table><thead><tr><th>Party</th><th>Voucher</th><th class="ga">Amount (&#8377;)</th><th>Status</th></tr></thead><tbody><tr><td class="gp">Packaging supplier</td><td class="gv">Payment</td><td class="ga">48,500</td><td><span class="gbadge w" id="gdRow">Waiting</span></td></tr><tr><td class="gp">Walk-in customer</td><td class="gv">Receipt</td><td class="ga">12,750</td><td><span class="gbadge p">Posted</span></td></tr><tr><td class="gp">Stock purchase</td><td class="gv">Purchase</td><td class="ga">1,86,400</td><td><span class="gbadge p">Posted</span></td></tr><tr><td class="gp">Office rent</td><td class="gv">Payment</td><td class="ga">35,000</td><td><span class="gbadge p">Posted</span></td></tr><tr><td class="gp">Service invoice 118</td><td class="gv">Sales</td><td class="ga">94,400</td><td><span class="gbadge p">Posted</span></td></tr></tbody></table></div>
+        </div>
       </div>
-      <div class="gprev" aria-hidden="true">
-        <div class="gph"><span>Overview</span><em>Sample numbers</em></div>
-        <div class="gpk"><div><small>To receive</small><b>₹12,40,000</b></div><div><small>To pay</small><b>₹8,15,500</b></div><div><small>Cash and bank</small><b>₹3,22,750</b></div></div>
-        <div class="gpc"><i style="--h:38%"></i><i style="--h:62%"></i><i style="--h:48%"></i><i style="--h:80%"></i><i style="--h:58%"></i><i style="--h:92%"></i><i style="--h:70%"></i></div>
-      </div>
-      <div class="gtrust"><span>Roles and a full audit trail</span><span>Your data stays in your books</span></div>
+      <div class="gfeat2"><div><b>Entries from your phone</b><span>Payments, receipts, sales and purchases</span></div><div><b>Bank statement matching</b><span>Excel, CSV and text PDF statements</span></div><div><b>Approval before posting</b><span>Staff entries wait for you to review</span></div><div><b>Live reports</b><span>Read straight from your TallyPrime books</span></div></div>
+      <p class="gfoot">Roles and a full audit trail. Your data stays in your books.</p>
     </div>
   </div>
   <div class="gform">
@@ -33,7 +31,7 @@
       <h2 id="gateH">Enter PIN</h2>
       <p class="hint">The 6-digit PIN printed on your PC when the mobile server started (also in <code>mobile\pin.txt</code>).</p>
       <p class="gsub" id="gsub" hidden>Sign in to continue.</p>
-      <input id="usr" autocomplete="username" placeholder="User name" hidden>
+      <input id="usr" autocomplete="username" autocapitalize="none" aria-label="User name" placeholder="User name" hidden>
       <input id="pin" inputmode="numeric" autocomplete="off" placeholder="PIN" maxlength="12">
       <button id="pinGo" class="btn primary">Unlock</button><div id="gateMsg" class="msg"></div>
       <div id="gor" class="gor" hidden><span>or</span></div><div id="gbtn" class="gbtn"></div>
