@@ -1184,12 +1184,49 @@
   });
 
   /* ---------- payment reminders (you tap Send in WhatsApp yourself) ---------- */
+  /* automatic WhatsApp (Business API): only shown when the server has been set up for it; the app never sees the token */
+  const WAS = { st: null, msg: "", bad: false, busy: false };
+  async function waLoad() {
+    WAS.st = null; if (!S.cloud || !["owner", "accountant"].includes(S.role)) return;
+    try { const r = await fetch("/api/wa/status", { headers: { "X-PIN": S.pin } }); if (r.ok) WAS.st = await r.json(); } catch {}
+  }
   const RM = { f: 0, open: "", phone: "", msg: "", data: ls.get("adm_rem", {}), tpl: ls.get("adm_remtpl", "") };
   const REM_TPL = "Dear {name}, greetings from {company}. As per our books, {amount} is outstanding from you. Kindly arrange the payment at the earliest. If you have already paid, please ignore this message and share the payment details. Thank you.";
   const coName = () => S.company.replace(/\s*\d{4}\s*-\s*\d{2,4}\s*$/, "").trim();
   const remText = (name, amt) => (RM.tpl || REM_TPL).replace(/\{name\}/g, name).replace(/\{company\}/g, coName()).replace(/\{amount\}/g, "Rs. " + Number(amt).toLocaleString("en-IN", { maximumFractionDigits: 0 })).replace(/\s*\{upi\}/g, "") + upiLine();
   const phoneDigits = (p) => { const d = String(p || "").replace(/\D/g, ""); return d.length === 10 ? "91" + d : d.replace(/^0+/, ""); };
   const daysAgo = (iso) => Math.floor((Date.now() - Date.parse(iso)) / 86400000);
+  function waLog() {
+    const st = WAS.st; if (!st || !st.recent || !st.recent.length) return "";
+    return `<details><summary class="hint">Recent automatic messages</summary><div class="card">${st.recent.slice(0, 10).map((x) => `<div class="rw"><div>${h(x.phone)} · ${h(x.template.replace(/_/g, " "))}<small>${h(new Date(x.ts * 1000).toLocaleString("en-IN"))} · ${h(x.user)}${x.error ? " · " + h(x.error) : ""}</small></div><div class="r">${h(x.status)}</div></div>`).join("")}</div></details>`;
+  }
+  function waBlock() {
+    const st = WAS.st; if (!st) return S.cloud && S.role === "owner" ? '<div class="dim" style="margin-top:8px">Automatic sending is not set up on the server yet.</div>' : "";
+    if (st.mode === "off") return `<div class="dim" style="margin-top:8px">Automatic sending is not ready: ${h(st.problem)}</div>`;
+    const d = RM.data[RM.open] || {}, test = st.mode === "test";
+    return `<div class="card" style="margin-top:10px;padding:10px 12px"><b>Send automatically from your business number</b>${test ? '<div class="dim">Test mode: the message is only written to the server\'s test log. Nothing reaches the customer.</div>' : ""}
+      <label class="chk"><input type="checkbox" id="waConsent" ${d.optin ? "checked" : ""}> This customer has agreed to receive WhatsApp messages from us</label>
+      <button class="btn primary" data-wasend="1" ${WAS.busy ? "disabled" : ""} style="margin-top:6px">${test ? "Send (test mode)" : "Send now by WhatsApp"}</button>
+      ${WAS.msg ? `<div class="${WAS.bad ? "warn bad" : "hint"}" style="margin-top:6px">${h(WAS.msg)}</div>` : ""}
+      <div class="dim">A fixed, pre-approved message is used: name, your company, amount. Customers who reply STOP are never messaged again. ${st.sentToday} of ${st.dailyCap} sent in the last 24 hours.</div></div>`;
+  }
+  document.addEventListener("change", (e) => { if (e.target.id === "waConsent" && RM.open) { RM.data[RM.open] = Object.assign({}, RM.data[RM.open], { optin: e.target.checked }); ls.set("adm_rem", RM.data); } });
+  document.addEventListener("click", async (e) => {
+    if (!e.target.closest("[data-wasend]")) return;
+    const name = RM.open, x = R.ageing(D.ledgers, D.vouchers, "recv", today()).parties.find((p) => p.name === name), ph = phoneDigits(RM.phone), d = RM.data[name] || {};
+    if (!x) return; if (!ph) { WAS.msg = "Enter the customer's WhatsApp number first."; WAS.bad = true; rerender(); return; }
+    if (!d.optin) { WAS.msg = "Tick that the customer has agreed to receive WhatsApp messages."; WAS.bad = true; rerender(); return; }
+    const amt = Number(x.total).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+    if (!confirm(`${WAS.st && WAS.st.mode === "test" ? "TEST MODE. " : ""}Send a payment reminder to ${name} (${RM.phone}) for Rs. ${amt}?`)) return;
+    WAS.busy = true; rerender();
+    try {
+      const r = await fetch("/api/wa/send", { method: "POST", headers: { "Content-Type": "application/json", "X-PIN": S.pin }, body: JSON.stringify({ to: ph, template: "payment_reminder", params: [name, coName(), amt], consent: true }) });
+      const j = await r.json().catch(() => ({ ok: false, message: "Something went wrong." }));
+      WAS.msg = j.message || (r.ok ? "Done." : "Not sent."); WAS.bad = !j.ok;
+      if (j.ok) { RM.data[name] = Object.assign({}, RM.data[name], { phone: RM.phone, last: new Date().toISOString(), optin: true }); ls.set("adm_rem", RM.data); }
+    } catch { WAS.msg = "Could not reach the server."; WAS.bad = true; }
+    WAS.busy = false; await waLoad(); rerender();
+  });
   function vReminders() {
     const ag = R.ageing(D.ledgers, D.vouchers, "recv", today()), AGN = ["0-30 days", "31-60 days", "61-90 days", "90+ days"];
     const oldest = (x) => { for (let i = 3; i >= 0; i--) if (x.buckets[i] > 0.005) return i; return 0; };
@@ -1199,12 +1236,13 @@
     const panel = () => `<div class="rempanel"><label style="margin:6px 0">WhatsApp number<input id="rphone" inputmode="tel" placeholder="10 digit mobile number" value="${h(RM.phone)}"></label>
       <label style="margin:6px 0">Message<textarea id="rmsg" rows="5">${h(RM.msg)}</textarea></label>
       <div class="row2"><button class="btn primary" data-rsend="1">Open WhatsApp</button><button class="btn" data-rcopy="1">Copy message</button></div>${Docs.validUpi(biz().upi) ? `<div id="upiq" style="margin-top:8px"><button class="btn" data-rqr="1">Show UPI QR for this amount</button></div>` : ""}
-      <div class="dim">You press Send in WhatsApp yourself. Nothing is sent from here.</div></div>`;
+      ${waBlock()}<div class="dim">${WAS.st && WAS.st.mode !== "off" ? "The first button opens WhatsApp and you press Send yourself." : "You press Send in WhatsApp yourself. Nothing is sent from here."}</div></div>`;
     return `${stamp()}<div class="kpi"><small>${list.length} ${list.length === 1 ? "party" : "parties"} to remind</small><div class="big-n cr-c">${money(overdue)}</div></div>
     <div class="range">${chips}</div>
     <div class="card">${list.map((x) => { const r = RM.data[x.name] || {}, o = oldest(x);
       return `<div class="rw" style="flex-wrap:wrap"><div><div>${h(x.name)}</div><small>Oldest: ${AGN[o]}${r.last ? ` · reminded ${daysAgo(r.last) === 0 ? "today" : daysAgo(r.last) + " days ago"}` : ""}</small></div><div class="r"><b>${money(x.total)}</b><br><button class="btn" style="min-height:34px;padding:4px 10px;margin-top:6px" data-rem="${h(x.name)}">${RM.open === x.name ? "Close" : "Remind"}</button></div>${RM.open === x.name ? `<div style="width:100%">${panel()}</div>` : ""}</div>`; }).join("") || '<div class="rw"><div class="hint">Nobody to remind.</div></div>'}</div>
     <details><summary class="hint">Edit the message template</summary><label>Use {name}, {company}, {amount}<textarea id="rtpl" rows="5">${h(RM.tpl || REM_TPL)}</textarea></label></details>
+    ${waLog()}
     <div class="dim">Ageing is worked out from each party's latest entries, so check the amount before sending.</div>`;
   }
   document.addEventListener("input", (e) => {
@@ -1238,7 +1276,7 @@
     if (v === "team") { try { await loadTeam(); el.innerHTML = vTeam(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "inbox") { try { PH.msg = ""; await loadInbox(); el.innerHTML = vInbox(); banner(""); wireInbox(); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "activity" || v === "todo") { try { if (v === "todo") await loadTodos(); else await refreshQueue(); el.innerHTML = VIEWS[v](); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
-    try { await loadData(false, true); if (v === "items") await loadStock(); if (v === "gst") await gstLoad(); el.innerHTML = VIEWS[v](); banner(""); }
+    try { await loadData(false, true); if (v === "items") await loadStock(); if (v === "gst") await gstLoad(); if (v === "reminders") await waLoad(); el.innerHTML = VIEWS[v](); banner(""); }
     catch (e) { el.innerHTML = ""; banner(e.message, "bad"); }
   }
   async function rerender(keepFocus) {

@@ -1,0 +1,65 @@
+[
+  {
+    "name": "payment_reminder",
+    "language": "en",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Hello {{1}}, this is a payment reminder from {{2}}. An amount of Rs. {{3}} is pending. If you have already paid, please ignore this message. Reply STOP to stop these reminders.",
+        "example": {
+          "body_text": [
+            [
+              "Ramesh",
+              "Mighty Homes",
+              "25,000"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "payment_received",
+    "language": "en",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Hello {{1}}, we have received your payment of Rs. {{2}} on {{3}}. Thank you. {{4}}",
+        "example": {
+          "body_text": [
+            [
+              "Ramesh",
+              "25,000",
+              "19 Dec 2026",
+              "Mighty Homes"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "invoice_notice",
+    "language": "en",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Hello {{1}}, invoice {{2}} dated {{3}} for Rs. {{4}} has been raised by {{5}}. Please contact us if you have any questions. Reply STOP to stop these messages.",
+        "example": {
+          "body_text": [
+            [
+              "Ramesh",
+              "INV-101",
+              "19 Dec 2026",
+              "25,000",
+              "Mighty Homes"
+            ]
+          ]
+        }
+      }
+    ]
+  }
+]

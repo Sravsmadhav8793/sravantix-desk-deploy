@@ -44,6 +44,10 @@ with DBL:
     DB.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)")
     DB.execute("CREATE TABLE IF NOT EXISTS otp(th TEXT PRIMARY KEY, phone TEXT, h TEXT, salt TEXT, exp REAL, tries INTEGER DEFAULT 0, last REAL DEFAULT 0, cnt INTEGER DEFAULT 0, win REAL DEFAULT 0)")
 
+sys.path.insert(0, HERE)
+import wa as _wa
+WAC = _wa.WA(DATA, DB, DBL)
+
 # ----- phone codes (OTP). Off unless an SMS sender is configured: AD_SMS_PROVIDER = twilio | webhook | test -----
 SMS = (os.environ.get("AD_SMS_PROVIDER") or "").strip().lower()
 _need = {"twilio": ("AD_TWILIO_SID", "AD_TWILIO_TOKEN", "AD_TWILIO_FROM"), "webhook": ("AD_SMS_URL",), "test": ()}
@@ -236,6 +240,10 @@ class H(http.server.BaseHTTPRequestHandler):
         lib = lib_file(path, ROOT)
         if lib: return self._send(200, open(lib[0], "rb").read(), lib[1], "public, max-age=604800")
         if path == "/api/mode": return self._json({"mode": "cloud", "google": google_id()})
+        if path == "/hooks/whatsapp":   # Meta checks this address once when the webhook is set up
+            from urllib.parse import parse_qsl
+            ch = WAC.verify_hook(dict(parse_qsl(u.query)))
+            return self._send(200, ch.encode()) if ch is not None else self._send(403, b"no")
         if path == "/agent/poll":
             if not self.agent_ok(): return self._send(401, b"bad key")
             AGENT["seen"] = time.time()
@@ -250,6 +258,11 @@ class H(http.server.BaseHTTPRequestHandler):
         if not me: return self._send(401, b"Please sign in.")
         if path == "/api/ping": return self._json({"user": me["name"], "role": me["role"], "pc": pc_online()})
         if path == "/api/me": return self._json(me)
+        if path == "/api/wa/status":
+            if me["role"] == "viewer": return self._send(403, b"Not allowed for viewers.")
+            out = WAC.status()
+            if me["role"] in ("owner", "accountant"): out["recent"] = WAC.recent(30)
+            return self._json(out)
         if path == "/api/profile":   # business type, add-ons, own GSTIN, TDS defaults, bank rules: shared by everyone who signs in
             r = q("SELECT v FROM settings WHERE k='profile'", one=True)
             try: return self._json(json.loads(r[0]) if r else {})
@@ -321,6 +334,10 @@ class H(http.server.BaseHTTPRequestHandler):
             except Exception: return self._send(400, b"bad")
             if w: w["res"] = j; w["ev"].set()
             return self._json({"ok": True})
+        if path == "/hooks/whatsapp":   # delivery status and STOP replies from Meta, accepted only with a valid signature
+            raw = self._body(1_000_000)
+            ok = raw is not None and WAC.handle_hook(raw, self.headers.get("X-Hub-Signature-256", ""))
+            return self._send(200 if ok else 403, b"ok" if ok else b"no")
         if path == "/agent/pair/start":   # the connector shows a short code; the owner types it on the website to approve this PC
             with FL:
                 n, t0 = FAILS.get(("pair", ip), (0, 0))
@@ -426,9 +443,22 @@ class H(http.server.BaseHTTPRequestHandler):
             if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only the owner or an accountant can change company setup.")
             b = self._jin()
             if not isinstance(b, dict): return self._send(400, b"Bad profile.")
-            out = {k: b[k] for k in ("v", "setup", "type", "gstin", "addons", "tdsRate", "tdsLedger", "cfg", "rules") if k in b}
+            out = {k: b[k] for k in ("v", "setup", "type", "gstin", "addons", "tdsRate", "tdsLedger", "cfg", "rules", "gstFreq", "biz") if k in b}
             if len(json.dumps(out)) > 200000: return self._send(400, b"Profile is too large.")
             q("INSERT OR REPLACE INTO settings(k,v) VALUES('profile',?)", (json.dumps(out),)); audit(me["name"], me["role"], ip, "company setup saved"); return self._json({"ok": True})
+        if path == "/api/wa/send":
+            if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only the owner or an accountant can send WhatsApp messages.")
+            b = self._jin()
+            if not isinstance(b, dict): return self._send(400, b"Bad request.")
+            if b.get("consent") is not True: return self._send(400, b"Tick that this customer agreed to receive WhatsApp messages.")
+            ok, msg = WAC.send(me["name"], b.get("to"), str(b.get("template", "")), b.get("params"), str(b.get("lang", "en")))
+            audit(me["name"], me["role"], ip, "whatsapp " + ("sent" if ok else "refused"), "%s %s" % (b.get("template", ""), WAC.mask(WAC.digits(b.get("to")))))
+            return self._json({"ok": ok, "message": msg}, 200 if ok else 400)
+        if path == "/api/wa/again":   # the owner records that a customer asked to receive messages again
+            if me["role"] != "owner": return self._send(403, b"Owner only.")
+            b = self._jin() or {}; d = WAC.digits(b.get("to"))
+            if not d: return self._send(400, b"Bad number.")
+            WAC.optin_again(d); audit(me["name"], me["role"], ip, "whatsapp opt-in restored", WAC.mask(d)); return self._json({"ok": True})
         if path == "/api/password":
             b = self._jin() or {}; r = q("SELECT salt,hash FROM users WHERE id=?", (me["id"],), one=True)
             if not hmac.compare_digest(hash_pw(str(b.get("old", "")), r[0]), r[1]): return self._send(403, b"Old password is wrong.")
