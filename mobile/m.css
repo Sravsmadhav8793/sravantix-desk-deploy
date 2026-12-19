@@ -539,3 +539,16 @@ body:has(#gate:not([hidden])) header b{visibility:visible}
 .tapn{cursor:pointer}.tapn:hover{opacity:.85}.tapn:focus-visible{outline:2px solid var(--brand,#1b5fa8);outline-offset:2px}.prove .rw small{display:block}.ok-c{color:#0b7a4b}
 
 .gt{width:100%;border-collapse:collapse;font-size:13px}.gt th,.gt td{padding:7px 8px;border-bottom:1px solid var(--line,#e5e7eb);text-align:left;white-space:nowrap}.gt th.n,.gt td.n{text-align:right}.gt tfoot td{border-top:2px solid var(--line,#cbd5e1);border-bottom:0}.gsec{flex-wrap:wrap}
+
+#coPick{position:relative;margin-right:8px}
+#coBtn{display:flex;align-items:center;gap:6px;max-width:260px;min-height:34px;padding:4px 10px;border-radius:10px;border:1px solid var(--line2);background:var(--chip);color:var(--tx);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+#coName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#coPanel{position:absolute;right:0;top:calc(100% + 6px);width:min(340px,92vw);background:var(--card,#141a2e);border:1px solid var(--line2);border-radius:14px;padding:10px;box-shadow:0 18px 40px -12px rgba(0,0,0,.6);z-index:30}
+#coSearch{width:100%;box-sizing:border-box;margin-bottom:8px}
+#coList{max-height:300px;overflow:auto}
+#coList button{display:block;width:100%;text-align:left;padding:9px 10px;border:0;border-radius:8px;background:transparent;color:var(--tx);font:inherit;font-size:14px;cursor:pointer}
+#coList button:hover,#coList button.on{background:var(--chip)}#coList button.on::after{content:" \2713";color:var(--ok)}
+#coHint{margin-top:6px;font-size:12px}
+@media(max-width:700px){#coBtn{max-width:120px;padding:4px 8px;font-size:12px}#coPanel{position:fixed;left:8px;right:8px;top:56px;width:auto}}
+@media(max-width:560px){header b{font-size:0;gap:0}header b::before{margin:0}#coPick{margin-right:6px;min-width:0}#coBtn{max-width:150px}header #theme{margin-right:4px}header .pill{flex-shrink:0}header{gap:0}}
+@media(max-width:560px){#coPick{flex:0 1 auto;min-width:0}#coBtn{min-width:0;width:100%}#coName{min-width:0}header #logout{padding:4px 8px;flex-shrink:0}}

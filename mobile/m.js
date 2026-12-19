@@ -100,6 +100,7 @@
       const comps = C.parseNamed(await api(C.companiesReq()), "COMPANY").map((c) => c.name);
       if (!comps.length) { banner("TallyPrime answered but no company is open. Open the company in Tally.", "bad"); return; }
       if (!comps.includes(S.company)) S.company = comps[0];
+      S.comps = comps; coPickRender();
       $("#company").innerHTML = comps.map((n) => `<option ${n === S.company ? "selected" : ""}>${h(n)}</option>`).join("");
       await loadProf(); await loadLedgers(); applyProf(); refreshQueue(); startApprovalPoll();
     } catch (e) { banner(e.message, "bad"); }
@@ -114,7 +115,30 @@
     banner("");
     renderChips(); renderLog();
   }
-  $("#company").onchange = async (e) => { S.company = e.target.value; ls.set("adm_company", S.company); if (window.__resetData) window.__resetData(); try { await loadLedgers(); } catch (err) { banner(err.message, "bad"); } };
+  async function switchCompany(n) {
+    if (!n || n === S.company) return;
+    S.company = n; ls.set("adm_company", n);
+    const sel = $("#company"); if (sel) sel.value = n;
+    if (window.__resetData) window.__resetData();
+    coPickRender();
+    try { await loadLedgers(); } catch (err) { banner(err.message, "bad"); }
+    if (D.view && D.view !== "entry") { try { await showView(D.view); } catch {} }
+  }
+  /* company picker in the header: shows which Tally company is loaded, with search */
+  function coPickRender() {
+    const box = $("#coPick"); if (!box) return; const list = S.comps || [];
+    box.hidden = !list.length; $("#coName").textContent = S.company || "";
+    $("#coBtn").title = "Company loaded from Tally: " + (S.company || "");
+    const q = ($("#coSearch").value || "").trim().toLowerCase(), shown = list.filter((n) => !q || n.toLowerCase().includes(q));
+    $("#coList").innerHTML = shown.length ? shown.map((n) => `<button type="button" role="option" data-co="${h(n)}" class="${n === S.company ? "on" : ""}" aria-selected="${n === S.company}">${h(n)}</button>`).join("") : '<div class="dim" style="padding:8px">No company matches.</div>';
+  }
+  function coPanel(open) { $("#coPanel").hidden = !open; $("#coBtn").setAttribute("aria-expanded", String(open)); if (open) { $("#coSearch").value = ""; coPickRender(); $("#coSearch").focus(); } }
+  $("#coBtn").onclick = (e) => { e.stopPropagation(); coPanel($("#coPanel").hidden); };
+  $("#coSearch").oninput = coPickRender;
+  $("#coPanel").onclick = (e) => { e.stopPropagation(); const b = e.target.closest("[data-co]"); if (b) { coPanel(false); switchCompany(b.dataset.co); } };
+  document.addEventListener("click", () => { if (!$("#coPanel").hidden) coPanel(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#coPanel").hidden) { coPanel(false); $("#coBtn").focus(); } });
+  $("#company").onchange = (e) => switchCompany(e.target.value);
   $("#dry").onchange = (e) => { S.dry = e.target.checked; ls.set("adm_dry", S.dry); };
   $("#bank").onchange = (e) => ls.set("adm_bank", e.target.value);
 
