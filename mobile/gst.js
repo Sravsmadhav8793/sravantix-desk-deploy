@@ -73,12 +73,12 @@
       c.sort((a, b) => Math.abs(a.value - r.value) - Math.abs(b.value - r.value) || nameScore(r.name, b.party) - nameScore(r.name, a.party));
       const best = c[0]; used.add(best.idx);
       const diff = r2(best.value - r.value);
-      (Math.abs(diff) <= o.tol ? res.matched : res.differs).push({ gst: r, book: best, diff });
+      (Math.abs(diff) < o.tol ? res.matched : res.differs).push({ gst: r, book: best, diff });
     });
     left.forEach((r) => {   // invoice numbers differ: look for the same amount, close date and similar name
       let best = null, bs = 0;
       books.forEach((b) => {
-        if (used.has(b.idx) || b.kind !== r.kind || Math.abs(b.value - r.value) > o.tol) return;
+        if (used.has(b.idx) || b.kind !== r.kind || Math.abs(b.value - r.value) >= o.tol) return;
         const dd = r.date && b.date ? days(r.date, b.date) : 99, ns = nameScore(r.name, b.party);
         if (dd > 31 && ns < 0.5) return;
         const sc = ns + (dd <= 7 ? 0.5 : dd <= 31 ? 0.2 : 0); if (sc > bs && (ns >= 0.4 || dd <= 7)) { bs = sc; best = b; }
