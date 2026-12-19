@@ -1000,7 +1000,7 @@
   });
   document.addEventListener("change", (e) => { const t = e.target; if (D.view !== "setup") return; if (t.id === "wzT") { WZ.d.addons.tds = t.checked; } else if (t.dataset.wza) { WZ.d.addons[t.dataset.wza] = t.checked; } else if (t.id === "wzL") { const m = $("#wzLm"); if (m) m.innerHTML = t.value.trim() && !S.set.has(t.value.trim()) ? '<span class="dr-c">That ledger is not in this Tally company.</span>' : ""; } else if (t.dataset.wzc) { const sm = t.parentElement.querySelector("small"), v = t.value.trim(); if (sm) { sm.textContent = !v ? "" : S.set.has(v) ? "found in Tally" : "not in Tally"; sm.className = !v || S.set.has(v) ? "" : "dr-c"; } } });
 
-  const VIEWS = { reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors, rules: vRules, setup: vSetup };
+  const VIEWS = { reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, gst: vGst, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors, rules: vRules, setup: vSetup };
 
   /* ---------- inbox: WhatsApp payment photos, bank statements, invoices ---------- */
   const PH = { data: null, cat: "all", st: "new", urls: {}, msg: "" };
@@ -1111,7 +1111,7 @@
     if (v === "team") { try { await loadTeam(); el.innerHTML = vTeam(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "inbox") { try { PH.msg = ""; await loadInbox(); el.innerHTML = vInbox(); banner(""); wireInbox(); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "activity" || v === "todo") { try { if (v === "todo") await loadTodos(); else await refreshQueue(); el.innerHTML = VIEWS[v](); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
-    try { await loadData(false, true); if (v === "items") await loadStock(); el.innerHTML = VIEWS[v](); banner(""); }
+    try { await loadData(false, true); if (v === "items") await loadStock(); if (v === "gst") await gstLoad(); el.innerHTML = VIEWS[v](); banner(""); }
     catch (e) { el.innerHTML = ""; banner(e.message, "bad"); }
   }
   async function rerender(keepFocus) {
@@ -1320,9 +1320,66 @@
   });
   $("#stkRows").addEventListener("click", (e) => { const b = e.target.closest("[data-skdel]"); if (b) { ST.rows.splice(+b.dataset.skdel, 1); stockPaint(); } });
 
+  /* ---------- GST 2B match: GSTR-2B JSON from the GST portal against the purchases in Tally ---------- */
+  const GS = { rows: [], meta: null, names: [], msg: "", loadedFor: null };
+  const gKey = () => "gst2b:" + (S.company || "");
+  async function gstLoad() { if (GS.loadedFor === S.company) return; GS.loadedFor = S.company; const v = await idbGet(gKey()); GS.rows = (v && v.rows) || []; GS.meta = (v && v.meta) || null; GS.names = (v && v.names) || []; GS.msg = ""; }
+  const gstSave = () => idbPut(gKey(), { rows: GS.rows, meta: GS.meta, names: GS.names });
+  const mmYYYY = (p) => (/^\d{6}$/.test(p) ? ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+p.slice(0, 2) - 1] + " " + p.slice(2) : p);
+  function vGst() {
+    const up = `<div class="card"><h3>GSTR-2B file</h3><div class="dim" style="margin:0 0 10px">On the GST portal open Returns, pick the period, choose GSTR-2B and download the JSON file. Add it here and Desk matches each invoice with the purchases in your Tally books. The file is kept only in this browser. It is not sent to any server and nothing is filed.</div>
+      <label class="btn" style="display:inline-block;cursor:pointer">Add GSTR-2B JSON<input type="file" id="gstFile" accept=".json,application/json" multiple hidden></label>
+      ${GS.rows.length ? ` <button class="btn" data-gstclear="1">Clear</button>` : ""}<div class="hint ${/^Could not/.test(GS.msg) ? "dr-c" : ""}" style="margin-top:8px">${h(GS.msg)}</div>${GS.names.length ? `<div class="dim">Loaded: ${GS.names.map(h).join(", ")}</div>` : ""}</div>`;
+    if (!GS.rows.length) return `${stamp()}<h3>GST 2B match</h3>${up}`;
+    const G = window.Gst, res = G.reconcile(GS.rows, D.vouchers || []), sm = G.summary(GS.rows, res); GS.res = res;
+    const pr = GS.meta && GS.meta.periods ? GS.meta.periods.map(mmYYYY).join(", ") : "";
+    const line = (r, extra) => ({ l: r.name || r.gstin, s: `${r.kind === "Credit note" ? "Credit note" : "Invoice"} ${r.no} · ${r.date ? r.date.split("-").reverse().join("-") : ""}${extra ? " · " + extra : ""}`, r: (r.value < 0 ? "-" : "") + money(r.value) });
+    const sec = (t, n, body, note) => `<h3>${h(t)} (${n})</h3>${note ? `<div class="dim" style="margin:-4px 0 6px">${note}</div>` : ""}<div class="card">${n ? body : '<div class="rw"><div class="ok-c">None</div></div>'}</div>`;
+    const bkLine = (b, extra) => ({ l: b.party || "(no party)", s: `${b.kind} ${b.no} · ${b.date.split("-").reverse().join("-")}${extra ? " · " + extra : ""}`, r: (b.value < 0 ? "-" : "") + money(b.value) });
+    const only = res.only2b.map((r, i) => { const x = line(r, (r.itc ? "ITC " : "ITC not allowed ") + money(r.igst + r.cgst + r.sgst)); return `<div class="rw"><div>${h(x.l)}<div class="dim">${h(x.s)}</div></div><div class="r">${h(x.r)}<br>${r.kind === "Invoice" ? `<button class="btn" data-gstenter="${i}">Enter in Tally</button>` : ""}</div></div>`; }).join("");
+    return `${stamp()}<h3>GST 2B match${pr ? " · " + h(pr) : ""}</h3>${up}
+      <div class="kpis"><div class="kpi"><small>In 2B</small><div class="big-n">${sm.docs}</div></div><div class="kpi"><small>Matched</small><div class="big-n ok-c">${sm.matched}</div></div><div class="kpi"><small>Needs a look</small><div class="big-n ${sm.differs + sm.only2b + sm.onlyBooks ? "dr-c" : "ok-c"}">${sm.differs + sm.probable + sm.only2b + sm.onlyBooks}</div></div></div>
+      <div class="dim">ITC shown in 2B for these files: ${money(sm.itcTotal)}${sm.only2b ? ` · of which on invoices not in your books: ${money(sm.itcOnlyIn2b)}` : ""}</div>
+      ${sec("Amount differs", res.differs.length, rowsHtml(res.differs.map((m) => Object.assign(line(m.gst, "books " + money(m.book.value)), { r: "diff " + (m.diff < 0 ? "-" : "") + money(m.diff) }))), "Same invoice number, different total. Check which side is right.")}
+      ${sec("Probably the same invoice", res.probable.length, rowsHtml(res.probable.map((m) => line(m.gst, "books no. " + m.book.no + " (" + (m.book.party || "") + ")"))), "Amount, date and name agree but the invoice number is written differently. Confirm before relying on it.")}
+      ${sec("In 2B, not in your books", res.only2b.length, only, "Supplier reported it and it is not booked. Use Enter in Tally to start a purchase entry.")}
+      ${sec("In your books, not in 2B", res.onlyBooks.length, rowsHtml(res.onlyBooks.map((b) => bkLine(b))), "Purchases dated in the same month that this 2B does not show. The supplier may not have filed yet, may be unregistered, or may have used another invoice number.")}
+      <details class="card"><summary>Matched (${res.matched.length})</summary>${rowsHtml(res.matched.map((m) => line(m.gst)))}</details>
+      <div class="dim">Matching uses invoice number, amount, date and supplier name. It points at entries to review and does not change Tally or file anything.</div>`;
+  }
+  async function gstAddFiles(files) {
+    const G = window.Gst, add = [], names = [], periods = new Set(GS.meta && GS.meta.periods || []); let bad = "";
+    for (const f of files) {
+      try { const x = G.parse2b(await f.text()); add.push(...x.rows); names.push(f.name + " (" + x.rows.length + ")"); if (x.period) periods.add(x.period); }
+      catch (e) { bad = `Could not read ${f.name}: ${e.message}`; }
+    }
+    if (add.length) {
+      const key = (r) => [r.gstin, G.normInv(r.no), r.kind, r.date, r.value].join("|"), seen = new Set(GS.rows.map(key));
+      add.forEach((r) => { if (!seen.has(key(r))) { seen.add(key(r)); GS.rows.push(r); } });
+      GS.names = GS.names.concat(names); GS.meta = { periods: [...periods].sort((a, b) => a.slice(2) + a.slice(0, 2) < b.slice(2) + b.slice(0, 2) ? -1 : 1) };
+      await gstSave();
+    }
+    GS.msg = bad || `Added ${add.length} document${add.length === 1 ? "" : "s"}.`;
+    const el = $("#v-gst"); if (el) { try { await loadData(false, true); } catch {} el.innerHTML = vGst(); }
+  }
+  document.addEventListener("change", (e) => { if (e.target.id === "gstFile" && e.target.files.length) { const fs = [...e.target.files]; e.target.value = ""; gstAddFiles(fs); } });
+  document.addEventListener("click", async (e) => {
+    const c = e.target.closest("[data-gstclear]"); if (c) { GS.rows = []; GS.meta = null; GS.names = []; GS.msg = "Cleared."; await gstSave(); $("#v-gst").innerHTML = vGst(); return; }
+    const b = e.target.closest("[data-gstenter]"); if (!b) return;
+    const r = GS.res && GS.res.only2b[+b.dataset.gstenter]; if (!r) return;
+    await showView("entry"); setType("Purchase");
+    const set = (id, v) => { const el = $("#" + id); if (el && v !== undefined && v !== "") { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); } };
+    const led = bestLedger(r.name); if (led) set("party", led);
+    set("gstin", r.gstin); set("ref", r.no); if (r.date) set("date", r.date); set("taxable", r.taxable);
+    const tax = r.igst + r.cgst + r.sgst; if (r.taxable && tax) set("rate", String([0, 5, 12, 18, 28].reduce((a, x) => (Math.abs(x - (tax / r.taxable) * 100) < Math.abs(a - (tax / r.taxable) * 100) ? x : a), 18)));
+    if (r.igst > 0) $("#inter").checked = true; else if (tax) $("#inter").checked = false;
+    try { invCalc(); } catch {}
+    banner(`From GSTR-2B: ${r.name || r.gstin}, invoice ${r.no}. Check every field, then post.${led ? "" : " The supplier ledger was not found in Tally, so pick it yourself."}`, "ok");
+  });
+
   /* icons on the bottom tabs */
   (function () {
-    const P = { connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
+    const P = { gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
     document.querySelectorAll("#tabs button").forEach((b) => { const d = P[b.dataset.v]; if (!d) return; b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg><span>${b.textContent}</span>`; });
   })();
 
@@ -1459,7 +1516,7 @@
 
 /* ---- Overview quick-launch hub (built from the visible navigation, so it follows roles and add-ons) ---- */
 (() => {
-  const CAT = { entry: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
+  const CAT = { entry: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
   const TONE = { Money: "t1", Insights: "t2", Setup: "t3" };
   const SV = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const FB = { dev: SV('<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>'), todo: SV('<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'), rules: SV('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'), setup: SV('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3h0a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5h0a1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8v0a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>') };

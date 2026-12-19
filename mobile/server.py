@@ -163,6 +163,7 @@ STATIC = {  # url path -> (file, type)
     "/rules.js": (os.path.join(HERE, "rules.js"), "application/javascript; charset=utf-8"),
     "/reports.js": (os.path.join(HERE, "reports.js"), "application/javascript; charset=utf-8"),
     "/ask.js": (os.path.join(HERE, "ask.js"), "application/javascript; charset=utf-8"),
+    "/gst.js": (os.path.join(HERE, "gst.js"), "application/javascript; charset=utf-8"),
     "/docs.js": (os.path.join(HERE, "docs.js"), "application/javascript; charset=utf-8"),
     "/sw.js": (os.path.join(HERE, "sw.js"), "application/javascript; charset=utf-8"),
     "/icon192.png": (os.path.join(ROOT, "icons", "icon192.png"), "image/png"),

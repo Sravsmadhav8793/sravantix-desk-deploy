@@ -1,5 +1,5 @@
 /* Sravantix Desk service worker: keeps the app opening offline. It never stores /api/ responses. */
-const V = "sd-v1", SHELL = ["/", "/m.css", "/m.js", "/core.js", "/rules.js", "/invoice.js", "/reports.js", "/entries.js", "/ask.js", "/docs.js", "/manifest.webmanifest", "/icon192.png"];
+const V = "sd-v2", SHELL = ["/", "/m.css", "/m.js", "/core.js", "/rules.js", "/invoice.js", "/reports.js", "/entries.js", "/ask.js", "/gst.js", "/docs.js", "/manifest.webmanifest", "/icon192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(V).then((c) => Promise.all(SHELL.map((u) => c.add(u).catch(() => {})))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== V).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", (e) => {
