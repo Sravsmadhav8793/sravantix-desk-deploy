@@ -282,5 +282,44 @@
     ["sales", "purchases", "receipts", "payments"].forEach((k) => { const a = c[k] || 0, b = p[k] || 0; out[k] = { cur: a, prev: b, pct: b ? Math.round(((a - b) / b) * 1000) / 10 : null }; });
     return out;
   }
-  return { compare, tdsQuarter, tdsDue, tdsBalances, groupDays, typeCounts, ledgerTabs, filterLedgers, statementMonths, statementTotals, topHeads, csv, monthList, monthly, profit, ageing, topParties, natureOf, checks, fyRange, monthStart, groupChain, kindOf, buildLedgers, overview, dayBook, statement, contractors, r2 };
+  /* "Prove it": the lines behind a headline number. Every list adds up to the number shown; if it cannot, matches is false and the caller says so. */
+  function prove(kind, ledgers, vouchers, today, fy) {
+    const L = ledgers.rows, live = vouchers.filter((v) => !v.cancelled && !v.optional), flip = ledgers.flipped ? -1 : 1;
+    const mStart = monthStart(today), out = { kind, title: "", source: "", rows: [], total: 0, shown: 0, matches: true };
+    const fin = (shownTotal, headline) => { out.shown = r2(shownTotal); out.total = r2(headline); out.matches = Math.abs(out.shown - out.total) < 0.01; return out; };
+    if (kind === "owed" || kind === "owe" || kind === "cash") {
+      const o = overview(ledgers, vouchers, today);
+      const pick = kind === "owed" ? L.filter((r) => r.kind === "debtor" && -r.closing > 0.005).map((r) => ({ label: r.name, sub: r.parent, amount: -r.closing }))
+        : kind === "owe" ? L.filter((r) => r.kind === "creditor" && r.closing > 0.005).map((r) => ({ label: r.name, sub: r.parent, amount: r.closing }))
+        : L.filter((r) => r.kind === "cash").map((r) => ({ label: r.name, sub: r.parent, amount: -r.closing }));
+      out.title = kind === "owed" ? "Owed to you" : kind === "owe" ? "You owe" : "Cash and bank";
+      out.source = "Closing balance of each ledger as Tally reports it.";
+      out.rows = pick.sort((a, b) => b.amount - a.amount);
+      return fin(out.rows.reduce((t, x) => t + x.amount, 0), kind === "owed" ? o.owed : kind === "owe" ? o.owe : o.cash);
+    }
+    const cashSet = new Set(L.filter((r) => r.kind === "cash").map((r) => r.name)), inMonth = live.filter((v) => v.date >= mStart && v.date <= today);
+    if (kind === "recMonth" || kind === "payMonth") {
+      const rec = kind === "recMonth", o = overview(ledgers, vouchers, today);
+      inMonth.filter((v) => v.type === (rec ? "Receipt" : "Payment")).forEach((v) => {
+        const bankE = v.entries.filter((e) => cashSet.has(e.ledger)), a = r2(bankE.reduce((t, e) => t + (rec ? (e.amount < 0 ? -e.amount : 0) : (e.amount > 0 ? e.amount : 0)), 0));
+        if (a <= 0) return; const other = v.entries.filter((e) => !cashSet.has(e.ledger)).sort((x, y) => Math.abs(y.amount) - Math.abs(x.amount))[0];
+        out.rows.push({ label: (other && other.ledger) || v.narration || v.type, sub: `${v.date} · ${v.type} ${v.number || ""}`.trim(), amount: a, date: v.date, number: v.number });
+      });
+      out.rows.sort((a, b) => (a.date < b.date ? 1 : -1));
+      out.title = rec ? "Receipts this month" : "Paid this month"; out.source = "Receipt and Payment vouchers dated this month that touch a cash or bank ledger.";
+      return fin(out.rows.reduce((t, x) => t + x.amount, 0), rec ? o.recMonth : o.payMonth);
+    }
+    if (kind === "salesMonth") {
+      const nat = new Map(L.map((r) => [r.name, r.nature])), cur = monthly(ledgers, vouchers, fy).find((x) => x.month === today.slice(0, 7));
+      inMonth.forEach((v) => { const a = r2(v.entries.reduce((t, e) => t + (nat.get(e.ledger) === "sales" ? e.amount * flip : 0), 0)); if (!a) return;
+        const party = v.entries.filter((e) => nat.get(e.ledger) !== "sales").sort((x, y) => Math.abs(y.amount) - Math.abs(x.amount))[0];
+        out.rows.push({ label: (party && party.ledger) || v.type, sub: `${v.date} · ${v.type} ${v.number || ""}`.trim(), amount: a, date: v.date, number: v.number }); });
+      out.rows.sort((a, b) => (a.date < b.date ? 1 : -1));
+      out.title = "Sales this month"; out.source = "Vouchers dated this month with a credit to a sales ledger (credit notes show as minus).";
+      return fin(out.rows.reduce((t, x) => t + x.amount, 0), cur ? cur.sales : 0);
+    }
+    return null;
+  }
+
+  return { prove, compare, tdsQuarter, tdsDue, tdsBalances, groupDays, typeCounts, ledgerTabs, filterLedgers, statementMonths, statementTotals, topHeads, csv, monthList, monthly, profit, ageing, topParties, natureOf, checks, fyRange, monthStart, groupChain, kindOf, buildLedgers, overview, dayBook, statement, contractors, r2 };
 });

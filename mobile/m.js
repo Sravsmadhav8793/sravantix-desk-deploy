@@ -391,7 +391,7 @@
     return `<svg viewBox="0 0 120 120" width="128" height="128"><circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--soft)" stroke-width="16"/>${segs}<text x="60" y="58" text-anchor="middle" font-size="13" font-weight="700" fill="var(--tx)">${h(label)}</text><text x="60" y="74" text-anchor="middle" font-size="8" fill="var(--mute)">in unpaid bills</text></svg>`;
   }
   const lakh = (n) => { const a = Math.abs(n); return a >= 1e7 ? "₹" + (a / 1e7).toFixed(2) + " Cr" : a >= 1e5 ? "₹" + (a / 1e5).toFixed(2) + " L" : money(a); };
-  const tile = (ic, tone, title, value, sub, extra) => `<div class="tile"><div class="tt"><small>${h(title)}</small><span class="ic ${tone}">${icon(ic)}</span></div><b>${value}</b>${sub ? `<small>${sub}</small>` : ""}${extra || ""}</div>`;
+  const tile = (ic, tone, title, value, sub, extra, key) => `<div class="tile${key ? " tapn" : ""}"${key ? ` data-prove="${key}" role="button" tabindex="0"` : ""}><div class="tt"><small>${h(title)}</small><span class="ic ${tone}">${icon(ic)}</span></div><b>${value}</b>${sub ? `<small>${sub}</small>` : ""}${extra || ""}</div>`;
 
   function attention(t) {
     const items = [], go = (v, txt, sub) => items.push(`<div class="rw tap" data-v-go="${v}"><div>${h(txt)}${sub ? `<small>${h(sub)}</small>` : ""}</div><div class="r">›</div></div>`);
@@ -419,18 +419,18 @@
     const side = D.rage || "recv", ag = R.ageing(D.ledgers, D.vouchers, side, t), dbk = R.dayBook(D.vouchers, t, t), salesToday = (dbk.totals && dbk.totals.Sales) || 0;
     const upto = mo.filter((x) => x.month <= t.slice(0, 7)), sv = upto.map((x) => x.sales), rv = upto.map((x) => x.receipts), pv = upto.map((x) => x.payments);
     const diff = o.owed - o.owe, dt = new Date(t + "T00:00:00").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
-    const row = (l, v, c) => `<div class="hrow"><span>${l}</span><b class="${c || ""}">${v}</b></div>`;
+    const row = (l, v, c) => `<div class="hrow"><span>${l}</span><b class="${c || ""}">${v}</b></div>`, rowP = (l, v, c, k) => `<div class="hrow tapn" data-prove="${k}" role="button" tabindex="0"><span>${l}</span><b class="${c || ""}">${v}</b></div>`;
     const sideBtns = `<div class="seg2"><button data-rage="recv" class="${side === "recv" ? "on" : ""}">Owed to you</button><button data-rage="pay" class="${side === "pay" ? "on" : ""}">You owe</button></div>`;
     const AGN = ["0–30 days", "31–60 days", "61–90 days", "90+ days"];
     calNotify();
-    return `${stamp()}${setupBanner()}${greeting(dt)}${askCard()}${calCard()}${attention(t)}<div class="ovgrid"><div class="ovl">
-    <div class="hero"><div class="hd">${h(dt)}</div><small>Owed to you</small><div class="big-n">${money(o.owed)}</div>
+    return `${stamp()}${setupBanner()}${greeting(dt)}${proveCard()}${askCard()}${calCard()}${attention(t)}<div class="ovgrid"><div class="ovl">
+    <div class="hero"><div class="hd">${h(dt)}</div><small>Owed to you</small><div class="big-n tapn" data-prove="owed" role="button" tabindex="0" title="Show the ledgers behind this">${money(o.owed)}</div>
       <div class="dim" style="margin:0 0 10px">${o.nRecv} ${o.nRecv === 1 ? "party owes" : "parties owe"} you. That is ${lakh(diff)} ${diff >= 0 ? "more" : "less"} than you owe.</div>
-      ${row("You owe", money(o.owe), "dr-c")}${row("Cash and bank", money(o.cash) + (o.cash < 0 ? " (overdrawn)" : ""), o.cash < 0 ? "dr-c" : "")}${row("Sales today", money(salesToday), "cr-c")}${row("Receipts today", money(o.recToday), "cr-c")}${row("Paid today", money(o.payToday))}</div></div><div class="ovr">
+      ${rowP("You owe", money(o.owe), "dr-c", "owe")}${rowP("Cash and bank", money(o.cash) + (o.cash < 0 ? " (overdrawn)" : ""), o.cash < 0 ? "dr-c" : "", "cash")}${row("Sales today", money(salesToday), "cr-c")}${row("Receipts today", money(o.recToday), "cr-c")}${row("Paid today", money(o.payToday))}</div></div><div class="ovr">
     <div class="tiles">
-      ${tile("up", "blue", "Sales this month", lakh(cur.sales || 0), "", spark(sv.length > 1 ? sv : [0, cur.sales || 0], "#1b5fa8"))}
-      ${tile("down", "green", "Receipts this month", lakh(o.recMonth), "", spark(rv.length > 1 ? rv : [0, o.recMonth], "#0b7a4b"))}
-      ${tile("wallet", "red", "Paid this month", lakh(o.payMonth), "", spark(pv.length > 1 ? pv : [0, o.payMonth], "#c62839"))}
+      ${tile("up", "blue", "Sales this month", lakh(cur.sales || 0), "", spark(sv.length > 1 ? sv : [0, cur.sales || 0], "#1b5fa8"), "salesMonth")}
+      ${tile("down", "green", "Receipts this month", lakh(o.recMonth), "", spark(rv.length > 1 ? rv : [0, o.recMonth], "#0b7a4b"), "recMonth")}
+      ${tile("wallet", "red", "Paid this month", lakh(o.payMonth), "", spark(pv.length > 1 ? pv : [0, o.payMonth], "#c62839"), "payMonth")}
       ${tile("bank", "amber", "Cash and bank", lakh(o.cash), o.cashLedgers.length + " ledgers")}
     </div>
     <div class="card agecard" style="padding:14px 16px"><div class="ageh"><b>Ageing of bills</b>${sideBtns}</div>
@@ -862,6 +862,24 @@
     if (d.bt !== undefined) { const r = B.rows.find((x) => x.id == d.bt); if (r) r.tdsRate = parseFloat(e.target.value) || 0; }
   });
   document.addEventListener("click", (e) => { const d = e.target.dataset || {}; if (d.bf) { B.filter = d.bf; rerender(); } if (e.target.id === "bkpost") bankPost(); });
+
+  /* ---------- "Prove it": tap a headline number to see the lines that make it ---------- */
+  const PV = { kind: "", show: 25 };
+  function proveCard() {
+    if (!PV.kind) return "";
+    const p = R.prove(PV.kind, D.ledgers, D.vouchers, today(), D.fy); if (!p) return "";
+    const rows = p.rows.slice(0, PV.show).map((x) => `<div class="rw"><div>${h(x.label)}<small>${h(x.sub || "")}</small></div><div class="r">${money(x.amount)}</div></div>`).join("");
+    const more = p.rows.length > PV.show ? `<div class="rw tap" data-provemore="1"><div>Show all ${p.rows.length} lines</div><div class="r">›</div></div>` : "";
+    const verdict = p.matches ? `<div class="hint ok-c">These ${p.rows.length} ${p.rows.length === 1 ? "line adds" : "lines add"} up to ${money(p.total)}, the number you tapped.</div>`
+      : `<div class="warn bad">These lines add up to ${money(p.shown)} but the number shown is ${money(p.total)}. The ${money(Math.abs(p.total - p.shown))} difference cannot be traced here. Do not rely on this number until it is checked in TallyPrime.</div>`;
+    return `<div class="card prove" id="provecard"><div class="ageh"><b>${h(p.title)}</b><button class="btn" data-proveclose="1">Close</button></div><div class="dim" style="margin:4px 0 8px">${h(p.source)}</div>${verdict}${rows || '<div class="rw"><div class="hint">No lines.</div></div>'}${more}</div>`;
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-prove],[data-proveclose],[data-provemore]"); if (!b) return;
+    if (b.dataset.proveclose) PV.kind = ""; else if (b.dataset.provemore) PV.show = 1e6; else { PV.kind = PV.kind === b.dataset.prove ? "" : b.dataset.prove; PV.show = 25; }
+    rerender(); if (PV.kind) { const c = document.getElementById("provecard"); if (c) c.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  });
+  document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.dataset && e.target.dataset.prove) { e.preventDefault(); e.target.click(); } });
 
   /* ---------- rules that learn: remember a ledger the user chose for a bank line ---------- */
   function learnLine(r) {

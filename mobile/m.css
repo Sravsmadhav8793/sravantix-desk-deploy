@@ -535,3 +535,5 @@ body:has(#gate:not([hidden])) header b{visibility:visible}
 @media(min-width:861px){#v-entry>#f>#scanBox{grid-column:1/-1}}
 
 .warn-c{color:#b45309}
+
+.tapn{cursor:pointer}.tapn:hover{opacity:.85}.tapn:focus-visible{outline:2px solid var(--brand,#1b5fa8);outline-offset:2px}.prove .rw small{display:block}.ok-c{color:#0b7a4b}
