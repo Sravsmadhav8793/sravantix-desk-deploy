@@ -347,6 +347,7 @@
   const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items"];
   function refreshLive() { if (DATA_VIEWS.includes(D.view) && D.ledgers && D.view !== "items" && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && D.view !== "overview")) { try { rerender(true); } catch {} } }
   /* Gentle loading: Tally gets small date ranges (a week at a time) and a short rest after each slow answer, so a big company is never asked for months of vouchers in one go. */
+  const BADK = () => "adm_badweeks:" + S.company;
   function weekChunks(from, to) { const d = (x) => Date.parse(x + "T00:00:00Z"), iso = (t) => new Date(t).toISOString().slice(0, 10), out = []; for (let a = d(from); a <= d(to); a += 7 * 86400000) out.push({ from: iso(a), to: iso(Math.min(a + 6 * 86400000, d(to))) }); return out; }
   const breathe = (ms) => new Promise((r) => setTimeout(r, Math.min(1500, Math.round(ms * 0.5))));
   function startLoad(full) {
@@ -364,9 +365,14 @@
         const compose = () => months.flatMap((m) => (store[K(m)] ? store[K(m)].v : []));
         const need = months.map((m, i) => ({ m, i })).filter(({ m, i }) => recent(i) || !ok12(m));
         Object.assign(D, { ledgers, vouchers: compose(), stock: null, fy, company: S.company, at: Date.now(), offline: false, partial: need.length > 0, prog: `0 of ${need.length}`, failedMonths: 0 }); ok();
-        let failed = 0, done = 0, consec = 0; D.stopped = false;
+        let failed = 0, done = 0, consec = 0; D.stopped = false; D.skipped = []; D.failRange = null;
         const put = (vs, m) => { const by = {}; vs.forEach((v) => (by[v.date.slice(0, 7)] = by[v.date.slice(0, 7)] || []).push(v)); months.forEach((mm) => { if (mm.from >= m.from && mm.to <= m.to) store[K(mm)] = { at: Date.now(), v: by[K(mm)] || [] }; }); };
-        const step = async (m, label) => { D.prog = `${done + 1} of ${need.length}`; progress(`Loading vouchers ${D.prog} (${label})…`); const t0 = performance.now(); const get = async (a) => { const out = []; const ch = weekChunks(a.from, a.to); for (let k = 0; k < ch.length; k++) { const t1 = performance.now(); out.push(...C.parseVouchers(await api(C.vouchersReq(S.company, ch[k].from, ch[k].to), 100000))); if (k < ch.length - 1) await breathe(performance.now() - t1); } return out; }; let vs;
+        const step = async (m, label) => { D.prog = `${done + 1} of ${need.length}`; progress(`Loading vouchers ${D.prog} (${label})…`); const t0 = performance.now(); const get = async (a) => { const out = []; const ch = weekChunks(a.from, a.to); for (let k = 0; k < ch.length; k++) { const t1 = performance.now(), wk = ch[k], sk = wk.from + "_" + wk.to, bad = ls.get(BADK(), {});
+            if ((bad[sk] || 0) >= 2) { D.skipped = D.skipped || []; if (!D.skipped.includes(sk)) D.skipped.push(sk); continue; }   // Tally crashed twice on this week: leave it out
+            D.range = wk;
+            try { out.push(...C.parseVouchers(await api(C.vouchersReq(S.company, wk.from, wk.to), 100000))); if (bad[sk]) { const b3 = ls.get(BADK(), {}); delete b3[sk]; ls.set(BADK(), b3); } }
+            catch (e) { if (!(e instanceof Timeout)) { D.failRange = wk; const b2 = ls.get(BADK(), {}); b2[sk] = (b2[sk] || 0) + 1; ls.set(BADK(), b2); } throw e; }
+            if (k < ch.length - 1) await breathe(performance.now() - t1); } return out; }; let vs;
           // A request Tally cannot finish in time is cut into smaller date ranges instead of waiting for it for minutes.
           const split = async (a, depth) => { try { return await get(a); } catch (e) { if (!(e instanceof Timeout) || depth >= 3 || a.from >= a.to) throw e; const d = (x) => Date.parse(x + "T00:00:00Z"), mid = new Date((d(a.from) + d(a.to)) / 2).toISOString().slice(0, 10), nx = new Date(d(mid) + 86400000).toISOString().slice(0, 10); return [...(await split({ from: a.from, to: mid }, depth + 1)), ...(await split({ from: nx, to: a.to }, depth + 1))]; } };
           vs = await split(m, 0); D.lastMs = performance.now() - t0; put(vs, m); };
@@ -396,7 +402,7 @@
     if (D.loading) await D.loading;
     startLoad(full); return early ? D.early : D.loading;
   }
-  const stamp = () => `<div class="dim">${h(D.fy.label)} · ${D.offline ? `<span class="dr-c">Offline copy from ${new Date(D.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. Tally not reachable.</span>` : (D.partial ? `<span class="live">Loading months ${D.prog}…</span>` : "updated " + new Date(D.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }))} · <a href="#" data-refresh style="color:var(--acc)">Refresh</a> · <a href="#" data-refresh-all style="color:var(--acc)">Reload all months</a>${D.ledgers.flipped ? " · balance sign auto-corrected" : ""}${D.stopped ? ` · <span class="dr-c">Tally stopped answering. Open it again, then tap Refresh. Months already loaded are kept.</span>` : D.failedMonths ? ` · <span class="dr-c">${D.failedMonths} month(s) did not load. Tap Refresh.</span>` : ""}</div>`;
+  const stamp = () => `<div class="dim">${h(D.fy.label)} · ${D.offline ? `<span class="dr-c">Offline copy from ${new Date(D.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. Tally not reachable.</span>` : (D.partial ? `<span class="live">Loading months ${D.prog}…</span>` : "updated " + new Date(D.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }))} · <a href="#" data-refresh style="color:var(--acc)">Refresh</a> · <a href="#" data-refresh-all style="color:var(--acc)">Reload all months</a>${D.ledgers.flipped ? " · balance sign auto-corrected" : ""}${D.skipped && D.skipped.length ? ` · <span class="dr-c">${D.skipped.length} week(s) left out because Tally crashed on them twice (${D.skipped.slice(0, 3).map((x) => dmy(x.split("_")[0])).join(", ")}). <a href="#" data-retry-weeks style="color:var(--acc)">Try them again</a></span>` : ""}${D.stopped ? ` · <span class="dr-c">Tally stopped answering${D.failRange ? " while reading " + dmy(D.failRange.from) + " to " + dmy(D.failRange.to) : ""}. Open it again, then tap Refresh. Months already loaded are kept.</span>` : D.failedMonths ? ` · <span class="dr-c">${D.failedMonths} month(s) did not load. Tap Refresh.</span>` : ""}</div>`;
   const avIni = (n) => String(n).replace(/[^A-Za-z0-9 ]/g, " ").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
   const avHue = (n) => { let x = 0; for (const c of String(n)) x = (x * 31 + c.charCodeAt(0)) % 360; return x; };
   const rowsHtml = (a) => a.map((x) => `<div class="rw${x.id ? " tap" : ""}" ${x.id ? `data-led="${h(x.id)}"` : ""}><div class="${x.av ? "hasav" : ""}">${x.av ? `<span class="av" style="--h:${avHue(x.av)}">${h(avIni(x.av))}</span>` : ""}<span class="lt">${x.raw ? x.l : h(x.l)}${x.s ? `<small>${h(x.s)}</small>` : ""}</span></div><div class="r">${x.r}${x.rs ? `<small>${x.rs}</small>` : ""}</div></div>`).join("") || `<div class="rw"><div class="hint">Nothing to show.</div></div>`;
@@ -1312,6 +1318,7 @@
   $("#tabs").onclick = (e) => { const b = e.target.closest("button[data-v]"); if (b) showView(b.dataset.v); };
   document.addEventListener("click", async (e) => {
     const t = e.target;
+    if (t.closest("[data-retry-weeks]")) { e.preventDefault(); ls.set(BADK(), {}); try { await loadData(true, true, true); rerender(); } catch (err) { banner(err.message, "bad"); } return; }
     if (t.closest("[data-refresh],[data-refresh-all]")) { e.preventDefault(); const all = !!t.closest("[data-refresh-all]"); try { await loadData(true, true, all); rerender(); } catch (err) { banner(err.message, "bad"); } return; }
     if (t.dataset && t.dataset.range) { D.range = t.dataset.range; rerender(); return; }
     if (t.dataset && t.dataset.crange) { D.crange = t.dataset.crange; rerender(); return; }
