@@ -135,6 +135,29 @@
     out.push({ id: "cr-debtors", title: "Debtors with a credit balance (advance received)", level: "info", items: ledgers.rows.filter((r) => r.kind === "debtor" && r.closing > 0.005).map((r) => ({ label: r.name, detail: r.parent, amount: r2(r.closing) })) });
     // no narration
     out.push({ id: "nonarr", title: "Payments with no narration", level: "info", items: live.filter((v) => v.type === "Payment" && !String(v.narration || "").trim()).map((v) => ({ label: (v.entries.filter((e) => e.amount < 0)[0] || {}).ledger || "", detail: `${v.date} · #${v.number}`, amount: r2(v.entries.filter((e) => e.amount < 0).reduce((s, e) => s - e.amount, 0)) })) });
+    // more checks (read-only pointers; the cash limits are the Income-tax Act ones, confirm with your CA)
+    const cashNames = new Set(ledgers.rows.filter((r) => /cash/i.test(r.parent || "")).map((r) => r.name));
+    const dayKey = (v, who) => v.date + "|" + who;
+    const cashOut = new Map(), cashIn = new Map();
+    live.forEach((v) => { const e = E(v); const cash = e.filter((x) => cashNames.has(x.ledger));
+      if (!cash.length) return;
+      if (v.type === "Payment") { const paid = cash.reduce((t, x) => t + Math.max(x.amount, 0), 0); if (paid > 0) e.filter((x) => !cashNames.has(x.ledger) && x.amount < 0).forEach((x) => { const k = dayKey(v, x.ledger); cashOut.set(k, (cashOut.get(k) || 0) - x.amount); }); }
+      if (v.type === "Receipt") { const got = cash.reduce((t, x) => t - Math.min(x.amount, 0), 0); if (got > 0) e.filter((x) => !cashNames.has(x.ledger) && x.amount > 0).forEach((x) => { const k = dayKey(v, x.ledger); cashIn.set(k, (cashIn.get(k) || 0) + x.amount); }); }
+    });
+    const lim = (m, min) => [...m].filter(([, a]) => a > min).map(([k, a]) => ({ label: k.split("|")[1], detail: k.split("|")[0], amount: r2(a) }));
+    out.push({ id: "cash-out", title: "Cash paid to one party above ₹10,000 in a day", level: "warn", items: lim(cashOut, 10000) });
+    out.push({ id: "cash-in", title: "Cash received from one party of ₹2,00,000 or more in a day", level: "warn", items: lim(cashIn, 199999.99) });
+    // same party, same amount, a few days apart on purchases and sales (Payment and Receipt are covered above)
+    const day = (d) => Math.floor(Date.parse(d + "T00:00:00Z") / 86400000), byKey = new Map(), pd = [];
+    live.filter((v) => v.type === "Purchase" || v.type === "Sales").forEach((v) => { const e = E(v), main = e.slice().sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount))[0]; if (!main) return;
+      const k = [v.type, main.ledger, r2(Math.abs(main.amount))].join("|"), prev = byKey.get(k) || [];
+      const near = prev.find((x) => Math.abs(day(x.date) - day(v.date)) <= 3 && (!x.reference || !v.reference || x.reference !== v.reference));
+      if (near) pd.push({ label: main.ledger, detail: `${v.type} · ${near.date} #${near.number} and ${v.date} #${v.number}`, amount: r2(Math.abs(main.amount)) });
+      prev.push(v); byKey.set(k, prev); });
+    out.push({ id: "dup-inv", title: "Purchases or sales to the same party for the same amount within 3 days", level: "warn", items: pd });
+    out.push({ id: "noref", title: "Purchases with no supplier invoice number", level: "info", items: live.filter((v) => v.type === "Purchase" && !String(v.reference || "").trim()).map((v) => ({ label: (E(v).filter((e) => e.amount > 0)[0] || {}).ledger || "Purchase #" + v.number, detail: `${v.date} · #${v.number}`, amount: r2(E(v).reduce((t, e) => t + Math.max(e.amount, 0), 0)) })) });
+    out.push({ id: "sunday", title: "Entries dated on a Sunday", level: "info", items: live.filter((v) => new Date(v.date + "T00:00:00Z").getUTCDay() === 0 && ["Payment", "Receipt", "Purchase", "Sales"].includes(v.type)).map((v) => ({ label: v.type + (v.number ? " #" + v.number : ""), detail: v.date + " · " + ((E(v).filter((e) => e.amount < 0)[0] || {}).ledger || ""), amount: r2(E(v).reduce((t, e) => t + Math.max(e.amount, 0), 0)) })) });
+    out.push({ id: "cash-neg", title: "Cash balance below zero", level: "bad", items: ledgers.rows.filter((r) => /cash/i.test(r.parent || "") && r.closing > 0.005).map((r) => ({ label: r.name, detail: r.parent + " · cash cannot be negative", amount: r2(r.closing) })) });
     return out;
   }
 

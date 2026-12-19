@@ -422,7 +422,8 @@
     const row = (l, v, c) => `<div class="hrow"><span>${l}</span><b class="${c || ""}">${v}</b></div>`;
     const sideBtns = `<div class="seg2"><button data-rage="recv" class="${side === "recv" ? "on" : ""}">Owed to you</button><button data-rage="pay" class="${side === "pay" ? "on" : ""}">You owe</button></div>`;
     const AGN = ["0–30 days", "31–60 days", "61–90 days", "90+ days"];
-    return `${stamp()}${setupBanner()}${greeting(dt)}${askCard()}${attention(t)}<div class="ovgrid"><div class="ovl">
+    calNotify();
+    return `${stamp()}${setupBanner()}${greeting(dt)}${askCard()}${calCard()}${attention(t)}<div class="ovgrid"><div class="ovl">
     <div class="hero"><div class="hd">${h(dt)}</div><small>Owed to you</small><div class="big-n">${money(o.owed)}</div>
       <div class="dim" style="margin:0 0 10px">${o.nRecv} ${o.nRecv === 1 ? "party owes" : "parties owe"} you. That is ${lakh(diff)} ${diff >= 0 ? "more" : "less"} than you owe.</div>
       ${row("You owe", money(o.owe), "dr-c")}${row("Cash and bank", money(o.cash) + (o.cash < 0 ? " (overdrawn)" : ""), o.cash < 0 ? "dr-c" : "")}${row("Sales today", money(salesToday), "cr-c")}${row("Receipts today", money(o.recToday), "cr-c")}${row("Paid today", money(o.payToday))}</div></div><div class="ovr">
@@ -820,7 +821,7 @@
     const chips = `<div class="range">${[["all", "All " + B.rows.length], ["new", "New " + cnt("new")], ["maybe", "Maybe " + cnt("maybe")], ["in", "In Tally " + nIn]].map(([k, t]) => `<button data-bf="${k}" class="${f === k ? "on" : ""}">${t}</button>`).join("")}</div>`;
     const row = (r) => { const st = r.status === "dup-tally" || r.status === "dup-local" ? ["In Tally", "in"] : r.status === "maybe" ? ["Maybe", "maybe"] : ["New", "new"], locked = st[1] === "in";
       return `<div class="brk"><div class="top"><div>${locked ? "" : `<input type="checkbox" data-bi="${r.id}" ${r.include ? "checked" : ""} style="margin-right:8px">`}<span class="badge ${st[1]}">${st[0]}</span> <small>${dmy(r.date)} · ${r.vtype}${r.ref ? " · " + h(r.ref) : ""}</small><div class="nm">${h(r.narr.slice(0, 110))}</div>${r.matchNote ? `<small>${h(r.matchNote)}</small>` : ""}</div><div class="r"><b class="${r.isDebit ? "dr-c" : "cr-c"}">${money(r.amount)}</b><small>${r.isDebit ? "Dr" : "Cr"}</small></div></div>
-      ${locked ? "" : `<input list="ledgerlist" data-bl="${r.id}" value="${h(r.ledger)}" placeholder="Ledger">${r.vtype === "Payment" ? `<div class="row2"><label style="margin:6px 0 0">TDS % (net of TDS)<input data-bt="${r.id}" inputmode="decimal" value="${r.tdsRate || ""}" placeholder="0"></label><span></span></div>` : ""}`}</div>`; };
+      ${locked ? "" : `<input list="ledgerlist" data-bl="${r.id}" value="${h(r.ledger)}" placeholder="Ledger">${learnLine(r)}${r.vtype === "Payment" ? `<div class="row2"><label style="margin:6px 0 0">TDS % (net of TDS)<input data-bt="${r.id}" inputmode="decimal" value="${r.tdsRate || ""}" placeholder="0"></label><span></span></div>` : ""}`}</div>`; };
     return head + `<datalist id="ledgerlist">${S.ledgers.map((l) => `<option value="${h(l.name)}">`).join("")}</datalist><h3>${h(B.file)} · ${B.rows.length} lines</h3>${chips}<div class="card">${shown.map(row).join("") || '<div class="rw"><div class="hint">Nothing here.</div></div>'}</div>
       <div class="stickybar"><button class="btn primary big" id="bkpost" style="margin:0" ${sel.length ? "" : "disabled"}>${S.dry ? "Dry run " : "Send "}${sel.length} selected to Tally</button></div>`;
   }
@@ -857,10 +858,29 @@
     if (id === "bkbank") { B.bank = e.target.value; ls.set("adm_bank", B.bank); if (B.rows.length) { B.busy = true; rerender(); bankDedupe(B.rows).then(() => { B.busy = false; rerender(); }); } }
     if (id === "bdry") { S.dry = e.target.checked; ls.set("adm_dry", S.dry); rerender(); }
     if (d.bi !== undefined) { const r = B.rows.find((x) => x.id == d.bi); if (r) { r.include = e.target.checked; rerender(); } }
-    if (d.bl !== undefined) { const r = B.rows.find((x) => x.id == d.bl); if (r) r.ledger = e.target.value.trim(); }
+    if (d.bl !== undefined) { const r = B.rows.find((x) => x.id == d.bl); if (r) { if (r.ledger0 === undefined) r.ledger0 = r.ledger; r.ledger = e.target.value.trim(); r.kw = undefined; if (r.ledger && r.ledger !== r.ledger0) rerender(true); } }
     if (d.bt !== undefined) { const r = B.rows.find((x) => x.id == d.bt); if (r) r.tdsRate = parseFloat(e.target.value) || 0; }
   });
   document.addEventListener("click", (e) => { const d = e.target.dataset || {}; if (d.bf) { B.filter = d.bf; rerender(); } if (e.target.id === "bkpost") bankPost(); });
+
+  /* ---------- rules that learn: remember a ledger the user chose for a bank line ---------- */
+  function learnLine(r) {
+    if (r.ledger0 === undefined || !r.ledger || r.ledger === r.ledger0) return "";
+    const kw = r.kw !== undefined ? r.kw : window.Learn.suggestKeyword(r.narr);
+    if (!kw) return "";
+    const have = ruRules().find((x) => x.keyword.toLowerCase() === kw.toLowerCase());
+    if (have && have.ledger === r.ledger) return `<div class="hint ok-c">Remembered: lines with "${h(kw)}" go to ${h(r.ledger)}.</div>`;
+    return `<div class="learn"><span class="dim">Always use <b>${h(r.ledger)}</b> when the line contains</span> <input data-bkw="${r.id}" value="${h(kw)}" style="max-width:200px"> <button class="btn" data-brem="${r.id}">Remember</button></div>`;
+  }
+  document.addEventListener("input", (e) => { const id = e.target.dataset && e.target.dataset.bkw; if (id !== undefined) { const r = B.rows.find((x) => x.id == id); if (r) r.kw = e.target.value; } });
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-brem]"); if (!b) return;
+    const r = B.rows.find((x) => x.id == b.dataset.brem); if (!r) return;
+    const kw = String((r.kw !== undefined ? r.kw : window.Learn.suggestKeyword(r.narr)) || "").trim();
+    if (kw.length < 3) { banner("Type a keyword of at least 3 letters from the bank line.", "bad"); return; }
+    const L = ruRules().filter((x) => x.keyword.toLowerCase() !== kw.toLowerCase()); L.push({ keyword: kw, ledger: r.ledger, voucher_type: "", tds_rate: r.vtype === "Payment" && r.tdsRate ? String(r.tdsRate) : "", tds_ledger: "" });
+    await ruSave(L, "Rule saved."); banner(`Remembered. Next statement, lines with "${kw}" go to ${r.ledger}. You can delete it in Rules.`, "ok");
+  });
 
   /* ---------- company profile: business type, add-ons, own GSTIN, TDS defaults, bank rules ---------- */
   const BT = [["trading", "Trading or wholesale", { items: 1, tds: 1, bank: 1, reminders: 1 }], ["retail", "Retail shop", { items: 1, tds: 0, bank: 1, reminders: 1 }], ["services", "Services or professional", { items: 0, tds: 1, bank: 1, reminders: 1 }],
@@ -1376,6 +1396,25 @@
     try { invCalc(); } catch {}
     banner(`From GSTR-2B: ${r.name || r.gstin}, invoice ${r.no}. Check every field, then post.${led ? "" : " The supplier ledger was not found in Tally, so pick it yourself."}`, "ok");
   });
+
+  /* ---------- compliance calendar ---------- */
+  const calOpts = () => ({ gst: !!(S.prof && S.prof.gstin) || (S.prof && S.prof.gstFreq) !== undefined, gstFreq: (S.prof && S.prof.gstFreq) || "monthly", tds: addonOn("tds"), advanceTax: true });
+  const calDate = (d) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  function calCard() {
+    const o = calOpts(), t = today(), up = window.Cal.upcoming(t, o, 45), rc = window.Cal.recent(t, o);
+    const row = (x) => `<div class="rw"><div>${h(x.title)}<div class="dim">${h(x.detail)}</div></div><div class="r ${x.days < 0 ? "dr-c" : x.days <= 3 ? "warn-c" : ""}">${calDate(x.date)}<div class="dim">${x.days < 0 ? Math.abs(x.days) + " days ago" : x.days === 0 ? "today" : x.days === 1 ? "tomorrow" : "in " + x.days + " days"}</div></div></div>`;
+    return `<div class="card"><div class="ageh"><b>Coming up</b><span class="dim" style="margin:0">Standard due dates. Extensions are announced on the portals, so check there before you file.</span></div>
+      <div class="range quick"><button data-calfreq="monthly" class="${o.gstFreq === "monthly" ? "on" : ""}">GST monthly</button><button data-calfreq="quarterly" class="${o.gstFreq === "quarterly" ? "on" : ""}">GST quarterly (QRMP)</button></div>
+      ${rc.length ? `<div class="dim" style="margin-top:6px">Just passed</div>${rc.map(row).join("")}` : ""}${up.slice(0, 6).map(row).join("") || '<div class="rw"><div class="dim">Nothing due in the next 45 days.</div></div>'}</div>`;
+  }
+  document.addEventListener("click", async (e) => { const b = e.target.closest("[data-calfreq]"); if (!b) return; S.prof = S.prof || {}; S.prof.gstFreq = b.dataset.calfreq; try { await saveProf(); } catch {} rerender(); });
+  function calNotify() {
+    try {
+      if (!NOTIF.on) return; const k = "cal-n-" + today(); if (localStorage.getItem(k)) return;
+      const soon = window.Cal.upcoming(today(), calOpts(), 2); if (!soon.length) return; localStorage.setItem(k, "1");
+      notify("Due soon", soon.map((x) => `${x.title} ${x.days === 0 ? "today" : x.days === 1 ? "tomorrow" : "in 2 days"}`).join(", "), "cal", "overview");
+    } catch {}
+  }
 
   /* icons on the bottom tabs */
   (function () {

@@ -533,3 +533,5 @@ body:has(#gate:not([hidden])) header b{visibility:visible}
 #scanBox label{display:block}
 #invShare{grid-column:1/-1}
 @media(min-width:861px){#v-entry>#f>#scanBox{grid-column:1/-1}}
+
+.warn-c{color:#b45309}
