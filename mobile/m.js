@@ -346,9 +346,10 @@
   const idbGet = async (k) => { try { const db = await idbOpen(); return await new Promise((res) => { const q = db.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch { return null; } };
   const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items"];
   function refreshLive() { if (DATA_VIEWS.includes(D.view) && D.ledgers && D.view !== "items" && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && D.view !== "overview")) { try { rerender(true); } catch {} } }
-  /* Gentle loading: Tally gets small date ranges (a week at a time) and a short rest after each slow answer, so a big company is never asked for months of vouchers in one go. */
+  /* Gentle loading: Tally gets one month at a time and a short rest after each slow answer, so a big company is never asked for months of vouchers in one go. */
   const BADK = () => "adm_badweeks:" + S.company;
-  function weekChunks(from, to) { const d = (x) => Date.parse(x + "T00:00:00Z"), iso = (t) => new Date(t).toISOString().slice(0, 10), out = []; for (let a = d(from); a <= d(to); a += 7 * 86400000) out.push({ from: iso(a), to: iso(Math.min(a + 6 * 86400000, d(to))) }); return out; }
+  /* Tally returns the whole month for any date range inside it, so ranges are cut at month ends only (smaller cuts return the same vouchers again) */
+  function weekChunks(from, to) { const out = []; let a = from; while (a <= to) { const y = +a.slice(0, 4), m = +a.slice(5, 7), end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); out.push({ from: a, to: end < to ? end : to }); a = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10); } return out; }
   const breathe = (ms) => new Promise((r) => setTimeout(r, Math.min(1500, Math.round(ms * 0.5))));
   function startLoad(full) {
     let ok, bad; D.early = new Promise((a, b) => { ok = a; bad = b; }); D.early.catch(() => {});
@@ -370,7 +371,7 @@
         const step = async (m, label) => { D.prog = `${done + 1} of ${need.length}`; progress(`Loading vouchers ${D.prog} (${label})…`); const t0 = performance.now(); const get = async (a) => { const out = []; const ch = weekChunks(a.from, a.to); for (let k = 0; k < ch.length; k++) { const t1 = performance.now(), wk = ch[k], sk = wk.from + "_" + wk.to, bad = ls.get(BADK(), {});
             if ((bad[sk] || 0) >= 2) { D.skipped = D.skipped || []; if (!D.skipped.includes(sk)) D.skipped.push(sk); continue; }   // Tally crashed twice on this week: leave it out
             D.range = wk;
-            try { out.push(...C.parseVouchers(await api(C.vouchersReq(S.company, wk.from, wk.to), 100000))); if (bad[sk]) { const b3 = ls.get(BADK(), {}); delete b3[sk]; ls.set(BADK(), b3); } }
+            try { out.push(...C.parseVouchers(await api(C.vouchersReq(S.company, wk.from, wk.to), 100000)).filter((v) => v.date >= wk.from && v.date <= wk.to)); if (bad[sk]) { const b3 = ls.get(BADK(), {}); delete b3[sk]; ls.set(BADK(), b3); } }
             catch (e) { if (!(e instanceof Timeout)) { D.failRange = wk; const b2 = ls.get(BADK(), {}); b2[sk] = (b2[sk] || 0) + 1; ls.set(BADK(), b2); } throw e; }
             if (k < ch.length - 1) await breathe(performance.now() - t1); } return out; }; let vs;
           // A request Tally cannot finish in time is cut into smaller date ranges instead of waiting for it for minutes.
