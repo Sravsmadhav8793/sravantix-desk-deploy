@@ -174,6 +174,9 @@ STATIC = {  # url path -> (file, type)
     "/icon192.png": (os.path.join(ROOT, "icons", "icon192.png"), "image/png"),
     "/icon512.png": (os.path.join(ROOT, "icons", "icon512.png"), "image/png"),
     "/core.js": (os.path.join(ROOT, "core.js"), "application/javascript; charset=utf-8"),
+    "/icon192-maskable.png": (os.path.join(ROOT, "icons", "icon192-maskable.png"), "image/png"),
+    "/icon512-maskable.png": (os.path.join(ROOT, "icons", "icon512-maskable.png"), "image/png"),
+    "/apple-touch-icon.png": (os.path.join(ROOT, "icons", "apple-touch-icon.png"), "image/png"),
     "/icon.png": (os.path.join(ROOT, "icons", "icon128.png"), "image/png"),
     "/favicon.ico": (os.path.join(ROOT, "icons", "icon128.png"), "image/png"),
 }

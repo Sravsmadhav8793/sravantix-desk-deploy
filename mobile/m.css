@@ -552,3 +552,5 @@ body:has(#gate:not([hidden])) header b{visibility:visible}
 @media(max-width:700px){#coBtn{max-width:120px;padding:4px 8px;font-size:12px}#coPanel{position:fixed;left:8px;right:8px;top:56px;width:auto}}
 @media(max-width:560px){header b{font-size:0;gap:0}header b::before{margin:0}#coPick{margin-right:6px;min-width:0}#coBtn{max-width:150px}header #theme{margin-right:4px}header .pill{flex-shrink:0}header{gap:0}}
 @media(max-width:560px){#coPick{flex:0 1 auto;min-width:0}#coBtn{min-width:0;width:100%}#coName{min-width:0}header #logout{padding:4px 8px;flex-shrink:0}}
+
+.installbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;margin-bottom:10px;border-radius:12px;background:var(--infobg);color:var(--acc);font-size:14px}.installbar span{flex:1;min-width:180px}.installbar .btn{padding:6px 12px}

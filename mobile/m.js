@@ -1312,6 +1312,7 @@
     catch (e) { el.innerHTML = ""; banner(e.message, "bad"); }
   }
   async function rerender(keepFocus) {
+    if (!VIEWS[D.view]) return;   // the Entry tab is a fixed form, there is nothing to redraw
     const el = $("#v-" + D.view), id = document.activeElement && document.activeElement.id, pos = document.activeElement && document.activeElement.selectionStart;
     el.innerHTML = VIEWS[D.view]();
     if (keepFocus && id && $("#" + id)) { $("#" + id).focus(); try { $("#" + id).setSelectionRange(pos, pos); } catch {} }
@@ -1461,10 +1462,19 @@
   /* ---------- install the app, work offline, alerts on this device ---------- */
   const NOTIF = { on: ls.get("adm_notif", false) && "Notification" in window && Notification.permission === "granted", seen: {} };
   let installEv = null;
-  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEv = e; if (D.view === "setup") rerender(); });
-  window.addEventListener("appinstalled", () => { installEv = null; if (D.view === "setup") rerender(); });
   const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
   const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  /* a small bar at the top offers the install once; "Not now" hides it for good on this device */
+  function installBar() {
+    const old = $("#installBar"); if (old) old.remove();
+    const app = $("#app"); if (!app || isStandalone() || ls.get("adm_inst_no", false) || !(installEv || isIos())) return;
+    const bar = document.createElement("div"); bar.id = "installBar"; bar.className = "installbar";
+    bar.innerHTML = installEv ? `<span>Install Desk as an app on this device.</span><button class="btn primary" data-dev="install" type="button">Install</button><button class="btn" data-dev="inst-no" type="button">Not now</button>` : `<span>Install Desk: tap Share in Safari, then Add to Home Screen.</span><button class="btn" data-dev="inst-no" type="button">Got it</button>`;
+    app.insertBefore(bar, app.firstChild);
+  }
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEv = e; installBar(); if (D.view === "setup") rerender(); });
+  window.addEventListener("appinstalled", () => { installEv = null; installBar(); if (D.view === "setup") rerender(); });
+  setTimeout(installBar, 1500);
   function deviceCard() {
     const perm = "Notification" in window ? Notification.permission : "unsupported";
     const inst = isStandalone() ? `<div class="rw"><div>Installed<small>Desk is running as an app on this device.</small></div></div>` : installEv ? `<div class="rw"><div>Install as an app<small>Opens full screen from your home screen or desktop.</small></div><div class="r"><button class="btn primary" data-dev="install">Install</button></div></div>` : isIos() ? `<div class="rw"><div>Install as an app<small>In Safari tap Share, then Add to Home Screen.</small></div></div>` : `<div class="rw"><div>Install as an app<small>Use your browser's menu: Install app, or Add to Home screen.</small></div></div>`;
@@ -1473,7 +1483,8 @@
   }
   document.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-dev]"); if (!b) return; const a = b.dataset.dev;
-    if (a === "install" && installEv) { installEv.prompt(); try { await installEv.userChoice; } catch {} installEv = null; rerender(); }
+    if (a === "install" && installEv) { installEv.prompt(); try { await installEv.userChoice; } catch {} installEv = null; installBar(); rerender(); }
+    else if (a === "inst-no") { ls.set("adm_inst_no", true); installBar(); }
     else if (a === "alerts-on") { try { const r = await Notification.requestPermission(); NOTIF.on = r === "granted"; ls.set("adm_notif", NOTIF.on); if (NOTIF.on) notify("Alerts are on", "Desk will tell you about entries waiting for approval and entries that failed to post.", "hello"); } catch {} rerender(); }
     else if (a === "alerts-off") { NOTIF.on = false; ls.set("adm_notif", false); rerender(); }
   });
