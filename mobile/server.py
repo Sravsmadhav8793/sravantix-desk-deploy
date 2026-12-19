@@ -162,10 +162,24 @@ STATIC = {  # url path -> (file, type)
     "/pdf.worker.js": (os.path.join(ROOT, "lib", "pdf.worker.min.js"), "application/javascript; charset=utf-8"),
     "/rules.js": (os.path.join(HERE, "rules.js"), "application/javascript; charset=utf-8"),
     "/reports.js": (os.path.join(HERE, "reports.js"), "application/javascript; charset=utf-8"),
+    "/ask.js": (os.path.join(HERE, "ask.js"), "application/javascript; charset=utf-8"),
+    "/docs.js": (os.path.join(HERE, "docs.js"), "application/javascript; charset=utf-8"),
+    "/sw.js": (os.path.join(HERE, "sw.js"), "application/javascript; charset=utf-8"),
+    "/icon192.png": (os.path.join(ROOT, "icons", "icon192.png"), "image/png"),
+    "/icon512.png": (os.path.join(ROOT, "icons", "icon512.png"), "image/png"),
     "/core.js": (os.path.join(ROOT, "core.js"), "application/javascript; charset=utf-8"),
     "/icon.png": (os.path.join(ROOT, "icons", "icon128.png"), "image/png"),
     "/favicon.ico": (os.path.join(ROOT, "icons", "icon128.png"), "image/png"),
 }
+
+LIB_TYPES = {".js": "application/javascript; charset=utf-8", ".wasm": "application/wasm", ".gz": "application/octet-stream", ".css": "text/css; charset=utf-8"}
+def lib_file(path, root):
+    """Serve vendored libraries from lib/ (and lib/tesseract/): letters, digits, dot, dash only, no folders but those two."""
+    m = re.fullmatch(r"/lib/((?:tesseract/)?[A-Za-z0-9][A-Za-z0-9._-]*)", path)
+    if not m: return None
+    f = os.path.join(root, "lib", *m.group(1).split("/"))
+    ext = os.path.splitext(f)[1]
+    return (f, LIB_TYPES[ext]) if ext in LIB_TYPES and os.path.isfile(f) else None
 
 class H(http.server.BaseHTTPRequestHandler):
     server_version = "ADMobile"
@@ -174,8 +188,9 @@ class H(http.server.BaseHTTPRequestHandler):
     def _send(self, code, body=b"", ctype="text/plain; charset=utf-8", extra=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store"); self.send_header("X-Content-Type-Options", "nosniff")
-        for k, v in (extra or {}).items(): self.send_header(k, v)
+        self.send_header("Cache-Control", (extra or {}).get("Cache-Control", "no-store")); self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in (extra or {}).items():
+            if k != "Cache-Control": self.send_header(k, v)
         self.end_headers(); self.wfile.write(body)
 
     def _pin_ok(self):
@@ -197,6 +212,8 @@ class H(http.server.BaseHTTPRequestHandler):
             f, ct = STATIC[path]
             try: return self._send(200, open(f, "rb").read(), ct)
             except OSError: return self._send(404, b"missing file")
+        lib = lib_file(path, ROOT)
+        if lib: return self._send(200, open(lib[0], "rb").read(), lib[1], {"Cache-Control": "public, max-age=604800"})
         if path == "/api/ping":
             ok = self._pin_ok()
             if ok is None: return self._send(429, b"Too many wrong PINs. Wait a minute.")

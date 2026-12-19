@@ -125,7 +125,7 @@
     document.querySelectorAll("#types button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
     const inv = t === "Sales" || t === "Purchase";
     $("#bankBox").hidden = t === "Journal" || inv; $("#otherBox").hidden = t !== "Journal"; $("#tdsBox").hidden = t !== "Payment";
-    $("#invBox").hidden = !inv; $("#amtBox").hidden = inv; $("#gstinBox").hidden = t !== "Purchase"; $("#ptdsBox").hidden = t !== "Purchase";
+    $("#invBox").hidden = !inv; $("#amtBox").hidden = inv; $("#gstinBox").hidden = t !== "Purchase"; $("#ptdsBox").hidden = t !== "Purchase"; $("#scanBox").hidden = t !== "Purchase"; if (t !== "Sales") $("#invShare").hidden = true;
     $("#invLedLbl").textContent = t === "Sales" ? "Sales ledger" : "Purchase ledger (blank = automatic)";
     $("#invLed").placeholder = t === "Sales" ? S.cfg.salesLedger : "Local / Interstate Purchase";
     $("#invLed").value = t === "Sales" ? S.cfg.salesLedger : "";
@@ -197,7 +197,9 @@
       const o = { date, party, taxable, rate, invoiceNo: inv, total, narration: $("#narr").value.trim(), inter: $("#inter").checked, purchaseLedger: $("#invLed").value.trim(), salesLedger: $("#invLed").value.trim() };
       if (t === "Purchase") { const g = $("#gstin").value.trim().toUpperCase(); if (g && !/^\d{2}[A-Z0-9]{13}$/.test(g)) throw new Error("GSTIN should be 15 characters."); if (g) { o.gstin = g; o.inter = !window.Entries.isIntra(g) ? true : $("#inter").checked; } o.tdsRate = parseFloat($("#ptds").value) || 0; }
       const v = t === "Sales" ? window.Entries.salesVoucher(o, S.cfg) : window.Entries.purchaseVoucher(o, S.cfg);
-      return { vouchers: [v], party, ref: v.reference, amt: v.total, bank: "", invoice: true };
+      let invMeta = null;
+      if (t === "Sales") { const g = window.Entries.gstSplit(taxable, rate, !!o.inter), base = Math.round((taxable + g.tax) * 100) / 100; invMeta = { no: inv, date, party, taxable, rate, inter: !!o.inter, cgst: g.cgst, sgst: g.sgst, igst: g.igst, total: v.total, round: Math.round((v.total - base) * 100) / 100 }; }
+      return { vouchers: [v], party, ref: v.reference, amt: v.total, bank: "", invoice: true, invMeta };
     }
     let lines;
     if (t === "Journal") {
@@ -270,6 +272,7 @@
       $("#review").hidden = true;
       if (S.dry) banner("Dry run done. Nothing was sent. Untick Dry run to post for real.", "ok");
       else { banner(S.sentForApproval ? `Sent ${p.vouchers.length} entr${p.vouchers.length > 1 ? "ies" : "y"} for approval. An accountant will review ${p.vouchers.length > 1 ? "them" : "it"}.` : `Sent ${p.vouchers.length} entr${p.vouchers.length > 1 ? "ies" : "y"} to the queue. Status shows below.`, "ok"); S.sentForApproval = false; $("#amount").value = ""; $("#ref").value = ""; $("#narr").value = ""; $("#taxable").value = ""; $("#invTotal").value = ""; $("#ptds").value = ""; updateTds(); invCalc(); }
+      if (p.invMeta) showInvShare(p.invMeta);
     } catch (err) { $("#review").hidden = true; banner("Not sent: " + err.message, "bad"); }
     btn.disabled = false; renderChips(); renderLog(); refreshQueue();
   };
@@ -280,7 +283,7 @@
   async function refreshQueue() {
     try { Q.list = await apiJ("/api/queue"); } catch { return; }
     const dn = Q.list.filter((x) => x.status === "done").length; if (Q.doneCount !== undefined && dn !== Q.doneCount && typeof D !== "undefined") D.at = 0; Q.doneCount = dn; // new entries reached Tally: reports must reload
-    renderLog(); if (D.view === "activity") rerender(true);
+    renderLog(); notifyQueue(Q.list); if (D.view === "activity") rerender(true);
     const busy = Q.list.some((x) => x.status === "waiting" || x.status === "sending");
     clearTimeout(Q.timer); Q.timer = setTimeout(refreshQueue, busy ? 3000 : 15000);
   }
@@ -419,7 +422,7 @@
     const row = (l, v, c) => `<div class="hrow"><span>${l}</span><b class="${c || ""}">${v}</b></div>`;
     const sideBtns = `<div class="seg2"><button data-rage="recv" class="${side === "recv" ? "on" : ""}">Owed to you</button><button data-rage="pay" class="${side === "pay" ? "on" : ""}">You owe</button></div>`;
     const AGN = ["0–30 days", "31–60 days", "61–90 days", "90+ days"];
-    return `${stamp()}${setupBanner()}${greeting(dt)}${attention(t)}<div class="ovgrid"><div class="ovl">
+    return `${stamp()}${setupBanner()}${greeting(dt)}${askCard()}${attention(t)}<div class="ovgrid"><div class="ovl">
     <div class="hero"><div class="hd">${h(dt)}</div><small>Owed to you</small><div class="big-n">${money(o.owed)}</div>
       <div class="dim" style="margin:0 0 10px">${o.nRecv} ${o.nRecv === 1 ? "party owes" : "parties owe"} you. That is ${lakh(diff)} ${diff >= 0 ? "more" : "less"} than you owe.</div>
       ${row("You owe", money(o.owe), "dr-c")}${row("Cash and bank", money(o.cash) + (o.cash < 0 ? " (overdrawn)" : ""), o.cash < 0 ? "dr-c" : "")}${row("Sales today", money(salesToday), "cr-c")}${row("Receipts today", money(o.recToday), "cr-c")}${row("Paid today", money(o.payToday))}</div></div><div class="ovr">
@@ -909,10 +912,11 @@
     try {
       const l = await apiJ("/api/approvals"), n = l.filter((x) => x.status === "pending").length, more = n > APN.n; APN.n = n; paintApprovals();
       if (more && D.view === "overview") { try { rerender(true); } catch {} }
+      if (more) notify("Entries waiting for approval", `${n} ${n === 1 ? "entry is" : "entries are"} waiting for your approval.`, "approvals", "approvals");
       if (more && D.view !== "approvals") banner(`${n} ${n === 1 ? "entry is" : "entries are"} waiting for your approval. Open Approvals to review.`, "ok");
     } catch {}
   }
-  function startApprovalPoll() { clearInterval(APN.timer); pollApprovals(); APN.timer = setInterval(() => { if (!document.hidden) pollApprovals(); }, 30000); }
+  function startApprovalPoll() { clearInterval(APN.timer); pollApprovals(); APN.timer = setInterval(() => { if (!document.hidden || NOTIF.on) pollApprovals(); }, 30000); }
   document.addEventListener("visibilitychange", () => { if (!document.hidden && APN.timer) pollApprovals(); });
 
   /* ---------- Rules: bank statement keyword -> ledger ---------- */
@@ -970,7 +974,7 @@
     else if (st === 3) body = `<h3>Ledger names for invoices</h3><div class="dim" style="margin:0 0 10px">Desk used the names it found in your Tally. Correct any that are wrong or empty. They must match Tally exactly.</div>${Object.keys(CFG_LAB).map((k) => { const v = d.cfg[k] || ""; return `<label>${CFG_LAB[k]} <small class="${!v || S.set.has(v) ? "" : "dr-c"}">${!v ? "" : S.set.has(v) ? "found in Tally" : "not in Tally"}</small><input data-wzc="${k}" list="wzCl" value="${h(v)}"></label>`; }).join("")}<datalist id="wzCl">${S.ledgers.slice(0, 1500).map((l) => `<option value="${h(l.name)}">`).join("")}</datalist>`;
     else body = `<h3>Switch on what you need</h3><div class="dim" style="margin:0 0 10px">Hidden screens stay available any time from this page.</div>${ADDONS.map(([k, n, ds]) => `<label class="chk wzad"><input type="checkbox" data-wza="${k}" ${d.addons[k] ? "checked" : ""}><span><b>${h(n)}</b><small>${h(ds)}</small></span></label>`).join("")}`;
     return `${dots}${WZ.msg ? `<div class="card" style="padding:10px 14px;color:var(--bad)">${h(WZ.msg)}</div>` : ""}<div class="card">${body}</div>
-    <div class="range" style="margin-top:12px">${st > 0 ? '<button data-wz="back">Back</button>' : ""}${st < 4 ? '<button class="on" data-wz="next">Next</button>' : '<button class="on" data-wz="finish">Save setup</button>'}</div>`;
+    <div class="range" style="margin-top:12px">${st > 0 ? '<button data-wz="back">Back</button>' : ""}${st < 4 ? '<button class="on" data-wz="next">Next</button>' : '<button class="on" data-wz="finish">Save setup</button>'}</div>${bizCard()}${deviceCard()}`;
   }
   document.addEventListener("click", async (e) => {
     const g = e.target.closest("[data-v-go]"); if (g) { showView(g.dataset.vGo); window.scrollTo(0, 0); return; }
@@ -1014,7 +1018,7 @@
     const btn = (a, t) => `<button class="btn" style="min-height:34px;padding:4px 10px" ${a}>${t}</button>`;
     const row = (f) => { const [lab, cls] = PST[f.status] || PST.new, bm = f.cat === "bank" && /^(xlsx|xls|csv|txt|tsv|sta|mt940|940|pdf)$/.test(f.ext);
       return `<div class="rw" style="align-items:center"><div style="display:flex;gap:12px;align-items:center;min-width:0">${isImg(f) ? `<img data-pimg="${h(f.f)}" alt="" style="width:56px;height:72px;object-fit:cover;border-radius:10px;background:var(--soft)">` : `<div class="badge ${f.ext === "pdf" ? "maybe" : "in"}" style="width:56px;height:72px;display:flex;align-items:center;justify-content:center;border-radius:10px;font-size:13px">${h(f.ext.toUpperCase())}</div>`}<div style="min-width:0"><div style="word-break:break-word">${h(f.name)}</div><small>${h(CATN[f.cat])} · ${h(f.time)} · ${Math.round(f.size / 1024)} KB</small><span class="${cls}">${lab}</span></div></div>
-      <div class="r" style="display:flex;flex-direction:column;gap:6px">${bm ? btn(`data-ibank="${h(f.f)}"`, "Bank Match") : btn(`data-iopen="${h(f.f)}"`, "Open")}${btn(`data-im="${h(f.f)}|posted"`, "Done")}${btn(`data-im="${h(f.f)}|review"`, "Look")}${btn(`data-im="${h(f.f)}|skipped"`, "Skip")}</div></div>`; };
+      <div class="r" style="display:flex;flex-direction:column;gap:6px">${bm ? btn(`data-ibank="${h(f.f)}"`, "Bank Match") : btn(`data-iopen="${h(f.f)}"`, "Open")}${f.cat === "invoice" && /^(jpe?g|png|webp|pdf)$/i.test(f.ext || "") ? btn(`data-iread="${h(f.f)}"`, "Read bill") : ""}${btn(`data-im="${h(f.f)}|posted"`, "Done")}${btn(`data-im="${h(f.f)}|review"`, "Look")}${btn(`data-im="${h(f.f)}|skipped"`, "Skip")}</div></div>`; };
     return `<div class="dim">Folder on your PC: ${h(d.dir || "")}<br>Put files in it (WhatsApp photos land in WhatsApp, or use Add below).</div>
     ${PH.msg ? `<div class="banner ok">${h(PH.msg)}</div>` : ""}
     <div class="card" style="padding:12px 16px"><div class="row2"><label style="margin:0">Add files<select id="upcat"><option value="bank">Bank statement</option><option value="invoice">Invoice</option><option value="payment">Payment photo</option><option value="other">Other</option></select></label><label style="margin:0">Choose<input type="file" id="upfile" multiple accept=".pdf,.xlsx,.xls,.csv,.jpg,.jpeg,.png,.webp"></label></div></div>
@@ -1029,11 +1033,12 @@
   }
   const getBlob = async (f) => { const r = await fetch("/api/inbox/file?f=" + encodeURIComponent(f), { headers: { "X-PIN": S.pin } }); if (!r.ok) throw new Error("Could not open this file."); return await r.blob(); };
   document.addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-ic],[data-is],[data-im],[data-iopen],[data-ibank],img[data-pimg]"); if (!b) return; const d = b.dataset;
+    const b = e.target.closest("[data-ic],[data-is],[data-im],[data-iopen],[data-iread],[data-ibank],img[data-pimg]"); if (!b) return; const d = b.dataset;
     try {
       if (d.ic) { PH.cat = d.ic; rerender(); wireInbox(); }
       else if (d.is) { PH.st = d.is; rerender(); wireInbox(); }
       else if (d.im) { const [f, status] = d.im.split("|"); await apiJ("/api/inbox/mark", { f, status }); await loadInbox(); rerender(); wireInbox(); }
+      else if (d.iread) { const bl = await getBlob(d.iread); await showView("entry"); setType("Purchase"); await scanBill(new File([bl], d.iread.split("/").pop(), { type: bl.type })); await apiJ("/api/inbox/mark", { f: d.iread, status: "review" }).catch(() => {}); }
       else if (d.iopen) { const u = URL.createObjectURL(await getBlob(d.iopen)); window.open(u, "_blank"); }
       else if (d.ibank) { const bl = await getBlob(d.ibank), name = d.ibank.split("/").pop(); await showView("bank"); await bankFile(new File([bl], name)); await apiJ("/api/inbox/mark", { f: d.ibank, status: "review" }).catch(() => {}); }
       else if (d.pimg && PH.urls[d.pimg]) window.open(PH.urls[d.pimg], "_blank");
@@ -1055,7 +1060,7 @@
   const RM = { f: 0, open: "", phone: "", msg: "", data: ls.get("adm_rem", {}), tpl: ls.get("adm_remtpl", "") };
   const REM_TPL = "Dear {name}, greetings from {company}. As per our books, {amount} is outstanding from you. Kindly arrange the payment at the earliest. If you have already paid, please ignore this message and share the payment details. Thank you.";
   const coName = () => S.company.replace(/\s*\d{4}\s*-\s*\d{2,4}\s*$/, "").trim();
-  const remText = (name, amt) => (RM.tpl || REM_TPL).replace(/\{name\}/g, name).replace(/\{company\}/g, coName()).replace(/\{amount\}/g, "Rs. " + Number(amt).toLocaleString("en-IN", { maximumFractionDigits: 0 }));
+  const remText = (name, amt) => (RM.tpl || REM_TPL).replace(/\{name\}/g, name).replace(/\{company\}/g, coName()).replace(/\{amount\}/g, "Rs. " + Number(amt).toLocaleString("en-IN", { maximumFractionDigits: 0 })).replace(/\s*\{upi\}/g, "") + upiLine();
   const phoneDigits = (p) => { const d = String(p || "").replace(/\D/g, ""); return d.length === 10 ? "91" + d : d.replace(/^0+/, ""); };
   const daysAgo = (iso) => Math.floor((Date.now() - Date.parse(iso)) / 86400000);
   function vReminders() {
@@ -1066,7 +1071,7 @@
     const chips = [[0, "All"], [1, "31+ days"], [2, "61+ days"], [3, "90+ days"]].map(([k, n]) => `<button data-rf="${k}" class="${RM.f === k ? "on" : ""}">${n}</button>`).join("");
     const panel = () => `<div class="rempanel"><label style="margin:6px 0">WhatsApp number<input id="rphone" inputmode="tel" placeholder="10 digit mobile number" value="${h(RM.phone)}"></label>
       <label style="margin:6px 0">Message<textarea id="rmsg" rows="5">${h(RM.msg)}</textarea></label>
-      <div class="row2"><button class="btn primary" data-rsend="1">Open WhatsApp</button><button class="btn" data-rcopy="1">Copy message</button></div>
+      <div class="row2"><button class="btn primary" data-rsend="1">Open WhatsApp</button><button class="btn" data-rcopy="1">Copy message</button></div>${Docs.validUpi(biz().upi) ? `<div id="upiq" style="margin-top:8px"><button class="btn" data-rqr="1">Show UPI QR for this amount</button></div>` : ""}
       <div class="dim">You press Send in WhatsApp yourself. Nothing is sent from here.</div></div>`;
     return `${stamp()}<div class="kpi"><small>${list.length} ${list.length === 1 ? "party" : "parties"} to remind</small><div class="big-n cr-c">${money(overdue)}</div></div>
     <div class="range">${chips}</div>
@@ -1135,7 +1140,160 @@
 
   window.__resetData = () => { D.ledgers = null; D.led = ""; };
   $("#date").value = new Date().toLocaleDateString("en-CA");
-  setType("Payment"); detectMode().then(boot);
+  setType("Payment"); detectMode().then(boot).then(() => { const qv = new URLSearchParams(location.search).get("v"); if (qv && VIEWS[qv] && !$("#tabs").hidden) showView(qv); });
+
+  /* ================= business details, invoice share, UPI, bill reading, ask your books, install and alerts ================= */
+  const Docs = window.Docs, Ask = window.Ask;
+  const BZ = { d: {}, msg: "", bad: false };
+  const biz = () => Object.assign({ name: "", address: "", phone: "", upi: "", bankName: "", bankAcc: "", bankIfsc: "", terms: "" }, (S.prof && S.prof.biz) || {});
+  const bzv = (k) => (BZ.d[k] !== undefined ? BZ.d[k] : biz()[k]);
+  function bizCard() {
+    const f = (k, label, ph, extra) => `<label>${label}<input id="bz_${k}" value="${h(bzv(k) || (k === "name" ? coName() : ""))}" placeholder="${h(ph || "")}" ${extra || ""}></label>`;
+    return `<h3>Invoice and payment details</h3><div class="dim" style="margin:0 0 10px">Printed on your invoice PDFs. The UPI ID is used for the QR code and the line added to payment reminders. Your own GSTIN comes from the setup above.</div>
+    <div class="card">${BZ.msg ? `<div class="banner ${BZ.bad ? "bad" : "ok"}" style="margin-bottom:10px">${h(BZ.msg)}</div>` : ""}
+    ${f("name", "Business name on invoices")}${f("address", "Address", "Street, city, PIN")}
+    <div class="row2">${f("phone", "Phone", "10 digit mobile", 'inputmode="tel"')}${f("upi", "UPI ID", "name@bank", 'autocapitalize="off"')}</div>
+    <div class="row2">${f("bankName", "Bank name")}${f("bankAcc", "Account number", "", 'inputmode="numeric"')}</div>
+    ${f("bankIfsc", "IFSC", "e.g. HDFC0001234", 'autocapitalize="characters" maxlength="11"')}
+    <label>Terms on the invoice<textarea id="bz_terms" rows="2" placeholder="e.g. Payment within 15 days">${h(bzv("terms"))}</textarea></label>
+    <button class="btn primary" data-bz="save" style="margin-top:10px">Save details</button></div>`;
+  }
+  document.addEventListener("input", (e) => { if (/^bz_/.test(e.target.id || "")) BZ.d[e.target.id.slice(3)] = e.target.value; });
+  document.addEventListener("click", async (e) => {
+    if (!e.target.closest("[data-bz]")) return;
+    const g = (k) => String(bzv(k) || "").trim(), b = { name: g("name"), address: g("address"), phone: g("phone"), upi: g("upi"), bankName: g("bankName"), bankAcc: g("bankAcc").replace(/\s/g, ""), bankIfsc: g("bankIfsc").toUpperCase(), terms: g("terms") };
+    BZ.bad = true;
+    if (b.upi && !Docs.validUpi(b.upi)) BZ.msg = "That UPI ID does not look right. It should look like name@bank.";
+    else if (b.bankIfsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(b.bankIfsc)) BZ.msg = "IFSC has 11 characters, for example HDFC0001234.";
+    else if (b.phone && String(b.phone).replace(/\D/g, "").length < 10) BZ.msg = "Enter a 10 digit phone number.";
+    else { S.prof.biz = b; try { await saveProf(); BZ.msg = "Details saved."; BZ.bad = false; BZ.d = {}; } catch (err) { BZ.msg = err.message; } }
+    rerender();
+  });
+  const upiLine = () => { const u = biz().upi; return Docs.validUpi(u) ? "\n\nYou can pay by UPI to " + u.trim() + "." : ""; };
+
+  /* ---------- invoice PDF + WhatsApp, after a Sales entry ---------- */
+  const IS = { m: null, msg: "" };
+  const phoneOf = (name) => (RM.data[name] || {}).phone || "";
+  function showInvShare(m) {
+    IS.m = m; IS.msg = ""; const el = $("#invShare"); el.hidden = false;
+    el.innerHTML = `<div class="card" style="margin-top:14px"><b>Invoice ${h(m.no)} for ${h(m.party)}: ${inr(m.total)}</b>${S.dry ? '<div class="dim">Dry run is on, so nothing was posted. You can still make the PDF.</div>' : ""}
+      <div class="dim" style="margin:4px 0 10px">${biz().name || S.prof.biz ? "" : "Add your business details in Setup to print your name, address and UPI QR on it. "}Share it with the customer now.</div>
+      <div class="row2"><label>Customer phone (WhatsApp)<input id="is_ph" inputmode="tel" placeholder="10 digit mobile" value="${h(phoneOf(m.party))}"></label><label>Customer GSTIN (optional)<input id="is_g" autocapitalize="characters" maxlength="15"></label></div>
+      <label>Customer address (optional)<input id="is_a"></label>
+      <div class="row2"><label>What was sold<input id="is_d" value="Goods / services as agreed"></label><label>HSN / SAC (optional)<input id="is_h" inputmode="numeric"></label></div>
+      <div class="row2"><button class="btn primary" data-ishare="share">Share on WhatsApp</button><button class="btn" data-ishare="pdf">Download PDF</button></div>
+      <div id="is_msg" class="dim" style="margin-top:8px"></div></div>`;
+    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  async function makeInvoice() {
+    const m = IS.m, g = (id) => (($("#" + id) || {}).value || "").trim(), b = biz(), gstin = g("is_g").toUpperCase();
+    if (gstin && !/^\d{2}[A-Z0-9]{13}$/.test(gstin)) throw new Error("Customer GSTIN should be 15 characters.");
+    const blob = await Docs.invoicePdf({ biz: Object.assign({}, b, { name: b.name || coName(), gstin: (S.prof && S.prof.gstin) || "" }), inv: Object.assign({}, m, { partyGstin: gstin, partyAddr: g("is_a"), desc: g("is_d"), hsn: g("is_h") }) });
+    const name = "Invoice-" + String(m.no).replace(/[^A-Za-z0-9._-]+/g, "_") + ".pdf", co = b.name || coName();
+    const text = `Dear ${m.party}, please find invoice ${m.no} dated ${m.date.split("-").reverse().join("-")} for Rs. ${Number(m.total).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.${upiLine()}\nThank you, ${co}.`;
+    return { blob, name, text, phone: g("is_ph") };
+  }
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-ishare]"); if (!b || !IS.m) return; const out = $("#is_msg");
+    b.disabled = true; out.textContent = "Making the PDF…";
+    try {
+      const r = await makeInvoice(), ph = r.phone.replace(/\D/g, ""); if (ph.length >= 10) { RM.data[IS.m.party] = Object.assign({}, RM.data[IS.m.party], { phone: r.phone }); ls.set("adm_rem", RM.data); }
+      if (b.dataset.ishare === "pdf") { Docs.download(r.blob, r.name); out.textContent = "PDF downloaded."; }
+      else { const res = await Docs.sharePdf(r.blob, r.name, r.text, r.phone); out.textContent = res === "shared" ? "Shared." : res === "downloaded" ? "The PDF was downloaded and WhatsApp opened with the message. Attach the PDF there." : ""; }
+    } catch (err) { out.textContent = err.message; out.className = "dim dr-c"; }
+    b.disabled = false;
+  });
+  /* UPI QR inside a reminder */
+  document.addEventListener("click", async (e) => {
+    if (!e.target.closest("[data-rqr]")) return; const box = $("#upiq"); if (!box || !RM.open) return;
+    const x = R.ageing(D.ledgers, D.vouchers, "recv", today()).parties.find((p) => p.name === RM.open), amt = x ? x.total : 0;
+    try { const img = await Docs.qrDataUrl(Docs.upiLink({ pa: biz().upi, pn: biz().name || coName(), am: amt, tn: "Payment to " + (biz().name || coName()) }), 6); box.innerHTML = `<img alt="UPI QR code" src="${img}" style="width:200px;height:200px;image-rendering:pixelated;background:#fff;padding:6px;border-radius:10px"><div class="dim">Ask them to scan this with any UPI app (amount ₹${Math.round(amt).toLocaleString("en-IN")}), or save the picture and send it.</div>`; }
+    catch (err) { box.textContent = err.message; }
+  });
+
+  /* ---------- scan or upload a bill (Purchase) ---------- */
+  const normN = (s) => String(s || "").toLowerCase().replace(/\b(m\/s|ms|pvt|ltd|private|limited|co|the)\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+  function bestLedger(name) {
+    const a = new Set(normN(name).split(" ").filter((w) => w.length > 1)); if (!a.size) return "";
+    let best = "", bs = 0; S.ledgers.forEach((l) => { const b = normN(l.name).split(" ").filter((w) => w.length > 1); if (!b.length) return; const hit = b.filter((w) => a.has(w)).length, sc = hit / Math.max(a.size, b.length); if (sc > bs) { bs = sc; best = l.name; } });
+    return bs >= 0.6 ? best : "";
+  }
+  async function scanBill(file) {
+    const msg = $("#scanMsg"); msg.className = "hint"; msg.textContent = "Reading the bill… this can take 10 to 30 seconds the first time.";
+    try {
+      const rd = await Docs.readBillText(file, (m) => { if (m.status === "recognizing text") msg.textContent = "Reading the bill… " + Math.round((m.progress || 0) * 100) + "%"; });
+      const x = window.Invoice.extractInvoice(rd.text, { ownGstin: (S.prof && S.prof.gstin) || "" }), got = [];
+      if (!x.total && !x.taxable) throw new Error("Could not find amounts on this bill. Try a clearer, straight-on photo, or type the entry.");
+      const set = (id, v) => { const el = $("#" + id); if (el && v !== undefined && v !== "") { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return true; } return false; };
+      const led = bestLedger(x.supplier); if (led) { set("party", led); got.push("Supplier " + led); } else if (x.supplier) got.push(`Supplier "${x.supplier}" is not in Tally under that name. Pick the ledger yourself`);
+      if (x.gstin) { set("gstin", x.gstin); got.push("GSTIN " + x.gstin); }
+      if (x.invoiceNo) { set("ref", x.invoiceNo); got.push("Invoice " + x.invoiceNo); }
+      if (x.date) { set("date", x.date); got.push("Date " + x.date.split("-").reverse().join("-")); }
+      const tax = (x.cgst || 0) + (x.sgst || 0) + (x.igst || 0), taxable = x.taxable || (x.total && tax ? Math.round((x.total - tax) * 100) / 100 : x.total || 0);
+      if (taxable) { set("taxable", taxable); got.push("Taxable ₹" + taxable.toLocaleString("en-IN")); }
+      const rate = taxable && tax ? [0, 5, 12, 18, 28].reduce((a, c) => (Math.abs(c - (tax / taxable) * 100) < Math.abs(a - (tax / taxable) * 100) ? c : a), 18) : 0;
+      if (taxable && tax) { set("rate", String(rate)); got.push("GST " + rate + "%"); }
+      if (x.igst > 0) $("#inter").checked = true; else if (tax) $("#inter").checked = false;
+      if (x.total && Math.abs(x.total - (taxable + Math.round(taxable * rate) / 100)) > 1.01) set("invTotal", x.total);
+      invCalc();
+      msg.className = "hint ok-c"; msg.innerHTML = `Read with ${rd.how === "ocr" ? "on-device text recognition" : "the PDF's own text"}: ${got.map(h).join(" · ")}.<br><b>Check every field against the bill before posting.</b>${(x.flags && x.flags.length) ? "<br>" + x.flags.map(h).join("<br>") : ""}`;
+    } catch (err) { msg.className = "hint dr-c"; msg.textContent = err.message; }
+  }
+  document.addEventListener("change", (e) => { if (e.target.id === "scanFile" && e.target.files[0]) { scanBill(e.target.files[0]); e.target.value = ""; } });
+
+  /* ---------- Ask your books ---------- */
+  const ASK = { q: "", a: null };
+  function askHtml(a) {
+    if (!a) return "";
+    return `<div class="askans ${a.ok ? "" : "no"}"><b>${h(a.title)}</b>${(a.rows || []).map((r) => `<div class="rw"><div>${h(r.l)}</div><div class="r">${h(r.r)}</div></div>`).join("")}${a.note ? `<div class="dim" style="margin-top:6px">${h(a.note)}</div>` : ""}${a.go ? `<button class="btn" style="min-height:34px;padding:4px 12px;margin-top:8px" data-v-go="${h(a.go)}">Open ${h(({ ledgers: "Ledgers", reports: "Reports", reminders: "Reminders", contractors: "TDS & Vendors" })[a.go] || a.go)}</button>` : ""}</div>`;
+  }
+  function askCard() {
+    return `<div class="card askcard"><div class="ageh"><b>Ask your books</b><span class="dim" style="margin:0">Answers come from your Tally data. No AI, nothing leaves this app.</span></div>
+      <form id="askf" class="askrow"><input id="askq" placeholder="e.g. How much does Ramesh owe me?" value="${h(ASK.q)}" autocomplete="off"><button class="btn primary" type="submit">Ask</button></form>
+      <div class="range quick">${["Sales this month", "Cash and bank balance", "Who owes me the most?", "What do I owe?", "TDS to deposit"].map((x) => `<button type="button" data-askq="${h(x)}">${h(x)}</button>`).join("")}</div>
+      <div id="askout">${askHtml(ASK.a)}</div></div>`;
+  }
+  function runAsk(q) {
+    ASK.q = q; ASK.a = Ask.answer(q, { ledgers: D.ledgers, vouchers: D.vouchers, fy: D.fy, today: today() });
+    const out = $("#askout"); if (out) out.innerHTML = askHtml(ASK.a); const inp = $("#askq"); if (inp) inp.value = q;
+  }
+  document.addEventListener("submit", (e) => { if (e.target.id === "askf") { e.preventDefault(); runAsk($("#askq").value); } });
+  document.addEventListener("click", (e) => { const b = e.target.closest("[data-askq]"); if (b) runAsk(b.dataset.askq); });
+
+  /* ---------- install the app, work offline, alerts on this device ---------- */
+  const NOTIF = { on: ls.get("adm_notif", false) && "Notification" in window && Notification.permission === "granted", seen: {} };
+  let installEv = null;
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEv = e; if (D.view === "setup") rerender(); });
+  window.addEventListener("appinstalled", () => { installEv = null; if (D.view === "setup") rerender(); });
+  const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  function deviceCard() {
+    const perm = "Notification" in window ? Notification.permission : "unsupported";
+    const inst = isStandalone() ? `<div class="rw"><div>Installed<small>Desk is running as an app on this device.</small></div></div>` : installEv ? `<div class="rw"><div>Install as an app<small>Opens full screen from your home screen or desktop.</small></div><div class="r"><button class="btn primary" data-dev="install">Install</button></div></div>` : isIos() ? `<div class="rw"><div>Install as an app<small>In Safari tap Share, then Add to Home Screen.</small></div></div>` : `<div class="rw"><div>Install as an app<small>Use your browser's menu: Install app, or Add to Home screen.</small></div></div>`;
+    const al = perm === "unsupported" ? `<div class="rw"><div>Alerts<small>This browser cannot show alerts.</small></div></div>` : perm === "denied" ? `<div class="rw"><div>Alerts<small>Blocked in your browser settings for this site. Allow notifications there to use alerts.</small></div></div>` : NOTIF.on ? `<div class="rw"><div>Alerts are on<small>You will see a notice for entries waiting for approval and entries that failed to post, while Desk is open in a tab or app window, even if you are in another app.</small></div><div class="r"><button class="btn" data-dev="alerts-off">Turn off</button></div></div>` : `<div class="rw"><div>Alerts on this device<small>Get a notice for entries waiting for approval and entries that failed to post. They arrive while Desk is open in a tab or app window, not when it is fully closed.</small></div><div class="r"><button class="btn primary" data-dev="alerts-on">Turn on</button></div></div>`;
+    return `<h3>This device</h3><div class="card">${inst}${al}<div class="rw"><div>Works without internet<small>The app opens offline and shows the last data it loaded, marked as an offline copy. Posting needs a connection.</small></div></div></div>`;
+  }
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-dev]"); if (!b) return; const a = b.dataset.dev;
+    if (a === "install" && installEv) { installEv.prompt(); try { await installEv.userChoice; } catch {} installEv = null; rerender(); }
+    else if (a === "alerts-on") { try { const r = await Notification.requestPermission(); NOTIF.on = r === "granted"; ls.set("adm_notif", NOTIF.on); if (NOTIF.on) notify("Alerts are on", "Desk will tell you about entries waiting for approval and entries that failed to post.", "hello"); } catch {} rerender(); }
+    else if (a === "alerts-off") { NOTIF.on = false; ls.set("adm_notif", false); rerender(); }
+  });
+  async function notify(title, body, tag, view) {
+    if (!NOTIF.on) return; if (document.visibilityState === "visible" && document.hasFocus() && tag !== "hello") return;   // you are looking at the app already
+    try { const reg = navigator.serviceWorker && (await navigator.serviceWorker.getRegistration()); const o = { body, tag, icon: "/icon192.png", data: { view: view || "" } }; if (reg && reg.showNotification) await reg.showNotification(title, o); else new Notification(title, o); } catch {}
+  }
+  function notifyQueue(list) {
+    const failed = (list || []).filter((x) => x.status === "failed").map((x) => x.id); const fresh = failed.filter((id) => !NOTIF.seen[id]);
+    if (NOTIF.seenInit && fresh.length) notify("Entry did not post", `${fresh.length} ${fresh.length === 1 ? "entry" : "entries"} failed to post to Tally. Open Activity to see why.`, "failed", "activity");
+    failed.forEach((id) => (NOTIF.seen[id] = 1)); NOTIF.seenInit = true;
+  }
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    navigator.serviceWorker.addEventListener("message", (e) => { if (e.data && e.data.view && VIEWS[e.data.view] && !$("#tabs").hidden) showView(e.data.view); });
+  }
+  window.addEventListener("offline", () => banner("You are offline. Showing the last data this device loaded.", "bad"));
+  window.addEventListener("online", () => banner(""));
 
   /* icons on the bottom tabs */
   (function () {

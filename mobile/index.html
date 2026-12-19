@@ -74,6 +74,7 @@
 
     <div class="pick" id="otherBox" hidden><label><span id="otherLbl">Credit ledger</span><input id="other" placeholder="Type to search ledgers" autocapitalize="off"></label><ul id="sugg2" class="sugg" hidden></ul></div>
 
+    <div id="scanBox" class="scan" hidden><label>Scan or upload a bill<input type="file" id="scanFile" accept="image/*,application/pdf"></label><div class="hint" id="scanMsg">Reads the bill on this device. Nothing is uploaded. Check every field before posting.</div></div>
     <div id="invBox" hidden>
       <div class="pick"><label><span id="invLedLbl">Sales ledger</span><input id="invLed" autocapitalize="off"></label><ul id="sugg3" class="sugg" hidden></ul></div>
       <div class="row2"><label>Taxable amount ₹<input id="taxable" inputmode="decimal" placeholder="0.00"></label><label>GST %<select id="rate"><option>0</option><option>5</option><option selected>18</option><option>12</option><option>28</option><option>1</option></select></label></div>
@@ -97,6 +98,7 @@
 
     <button type="submit" class="btn primary big">Review entry</button>
   </form>
+  <div id="invShare" hidden></div>
 
   <div id="review" class="review" hidden>
     <h3>Check before posting</h3>
@@ -130,5 +132,5 @@
 <nav id="tabs" hidden>
   <button data-v="entry" class="on">Entry</button><button data-v="overview">Overview</button><button data-v="reports">Reports</button><button data-v="daybook">Day Book</button><button data-v="ledgers">Ledgers</button><button data-v="contractors">TDS &amp; Vendors</button><button data-v="reminders">Reminders</button><button data-v="bank">Bank Match</button><button data-v="items">Items</button><button data-v="checks">Checks</button><button data-v="activity">Activity</button><button data-v="inbox">Inbox</button><button data-v="rules">Rules</button><button data-v="setup">Setup</button><button data-v="approvals" hidden>Approvals</button><button data-v="connect" hidden>Connect</button><button data-v="team" hidden>Team</button><button data-v="dev">Dev</button><button data-v="todo">To-do</button>
 </nav>
-<script src="/core.js"></script><script src="/rules.js"></script><script src="/invoice.js"></script><script src="/reports.js"></script><script src="/entries.js"></script><script src="/m.js"></script>
+<script src="/core.js"></script><script src="/rules.js"></script><script src="/invoice.js"></script><script src="/reports.js"></script><script src="/entries.js"></script><script src="/ask.js"></script><script src="/docs.js"></script><script src="/m.js"></script>
 </body></html>

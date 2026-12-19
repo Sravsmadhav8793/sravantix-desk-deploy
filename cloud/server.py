@@ -175,9 +175,21 @@ STATIC = {
     "/entries.js": ("mobile/entries.js", "application/javascript; charset=utf-8"), "/rules.js": ("mobile/rules.js", "application/javascript; charset=utf-8"),
     "/reports.js": ("mobile/reports.js", "application/javascript; charset=utf-8"), "/invoice.js": ("invoice.js", "application/javascript; charset=utf-8"),
     "/core.js": ("core.js", "application/javascript; charset=utf-8"), "/xlsx.js": ("lib/xlsx.full.min.js", "application/javascript; charset=utf-8"), "/pdf.js": ("lib/pdf.min.js", "application/javascript; charset=utf-8"), "/pdf.worker.js": ("lib/pdf.worker.min.js", "application/javascript; charset=utf-8"),
+    "/ask.js": ("mobile/ask.js", "application/javascript; charset=utf-8"),
+    "/docs.js": ("mobile/docs.js", "application/javascript; charset=utf-8"), "/sw.js": ("mobile/sw.js", "application/javascript; charset=utf-8"),
+    "/icon192.png": ("icons/icon192.png", "image/png"), "/icon512.png": ("icons/icon512.png", "image/png"),
     "/icon.png": ("icons/icon128.png", "image/png"), "/favicon.ico": ("icons/icon128.png", "image/png"),
 }
 FAILS = {}; FL = threading.Lock(); PAIR = {}
+
+LIB_TYPES = {".js": "application/javascript; charset=utf-8", ".wasm": "application/wasm", ".gz": "application/octet-stream", ".css": "text/css; charset=utf-8"}
+def lib_file(path, root):
+    """Serve vendored libraries from lib/ (and lib/tesseract/): letters, digits, dot, dash only, no folders but those two."""
+    m = re.fullmatch(r"/lib/((?:tesseract/)?[A-Za-z0-9][A-Za-z0-9._-]*)", path)
+    if not m: return None
+    f = os.path.join(root, "lib", *m.group(1).split("/"))
+    ext = os.path.splitext(f)[1]
+    return (f, LIB_TYPES[ext]) if ext in LIB_TYPES and os.path.isfile(f) else None
 
 class H(http.server.BaseHTTPRequestHandler):
     server_version = "ADCloud"
@@ -187,9 +199,9 @@ class H(http.server.BaseHTTPRequestHandler):
             f = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
             if f: return f
         return self.client_address[0]
-    def _send(self, code, body=b"", ctype="text/plain; charset=utf-8"):
+    def _send(self, code, body=b"", ctype="text/plain; charset=utf-8", cache="no-store"):
         self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store"); self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", cache); self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY"); self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.end_headers(); self.wfile.write(body)
     def _json(self, obj, code=200): self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
@@ -216,6 +228,8 @@ class H(http.server.BaseHTTPRequestHandler):
             f, ct = STATIC[path]
             try: return self._send(200, open(os.path.join(ROOT, f), "rb").read(), ct)
             except OSError: return self._send(404, b"missing file")
+        lib = lib_file(path, ROOT)
+        if lib: return self._send(200, open(lib[0], "rb").read(), lib[1], "public, max-age=604800")
         if path == "/api/mode": return self._json({"mode": "cloud", "google": google_id()})
         if path == "/agent/poll":
             if not self.agent_ok(): return self._send(401, b"bad key")

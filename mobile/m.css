@@ -512,3 +512,24 @@ body:has(#gate:not([hidden])) header b{visibility:visible}
 @media(max-width:860px){#gate.split{grid-template-columns:1fr!important;min-height:0}#gate.split .gpanel{min-height:0}.gpanel .gin2{justify-content:flex-start}}
 @media(min-width:861px){body:has(#gate:not([hidden])) header{padding:18px 40px!important;height:auto;justify-content:flex-start}body:has(#gate:not([hidden])) header #theme{margin-left:auto}}
 @media(min-width:861px){body:has(#gate:not([hidden])) header{margin-left:0!important}}
+
+/* ask your books, scan a bill, invoice share */
+.askcard{margin-top:14px}
+.askrow{display:flex;gap:8px;align-items:stretch;margin:10px 0}
+.askrow input{flex:1;min-width:0;margin:0}
+.askrow .btn{flex:0 0 auto;min-height:44px;padding:0 20px}
+.askcard .quick{margin-bottom:8px}
+.askans{margin-top:10px;padding:12px 14px;border-radius:12px;background:rgba(124,58,237,.07)}
+.askans.no{background:rgba(120,120,140,.1)}
+.askans .rw{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(120,120,140,.15)}
+.askans .rw:last-of-type{border-bottom:0}
+.askans .rw .r{text-align:right;font-weight:600;white-space:nowrap}
+.scan{margin:4px 0 12px;padding:12px;border:1.5px dashed rgba(99,102,241,.45);border-radius:12px;background:rgba(99,102,241,.05)}
+.scan input[type=file]{margin-top:6px;font-size:14px}
+.ok-c{color:#047857}.dr-c{color:#b91c1c}
+#invShare .card .rw{align-items:center}
+#scanBox{grid-column:1/-1}
+#scanBox .hint{margin-top:8px}
+#scanBox label{display:block}
+#invShare{grid-column:1/-1}
+@media(min-width:861px){#v-entry>#f>#scanBox{grid-column:1/-1}}
