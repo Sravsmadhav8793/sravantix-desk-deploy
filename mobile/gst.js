@@ -20,7 +20,9 @@
   /* ---- read the portal's JSON. Two shapes exist for an invoice: tax amounts on the invoice itself, or inside items[] ---- */
   function sumTax(d) {
     const list = Array.isArray(d.items) ? d.items : Array.isArray(d.itms) ? d.itms.map((i) => i.itm_det || i) : null;
-    const g = (k) => (list ? list.reduce((s, i) => s + (Number(i[k]) || 0), 0) : Number(d[k]) || 0);
+    const ALT = { igst: "iamt", cgst: "camt", sgst: "samt", cess: "csamt" };   // GSTR-2A names the tax amounts differently
+    const one = (o, k) => (Number(o[k]) || 0) || (ALT[k] ? Number(o[ALT[k]]) || 0 : 0);
+    const g = (k) => (list ? list.reduce((s, i) => s + one(i, k), 0) : one(d, k));
     return { taxable: r2(g("txval")), igst: r2(g("igst")), cgst: r2(g("cgst")), sgst: r2(g("sgst")), cess: r2(g("cess")) };
   }
   function parse2b(input) {
@@ -42,6 +44,20 @@
     take("Credit note", dd.cdnr, "nt", "ntnum", "dt", -1);
     take("Invoice", dd.b2ba, "inv", "inum", "dt", 1);
     take("Credit note", dd.cdnra, "nt", "ntnum", "dt", -1);
+    return { gstin: own, period, rows };
+  }
+
+  /* GSTR-2A JSON (Returns > GSTR-2A > Download): b2b and cdn lists at the top level, tax amounts as iamt/camt/samt. The trade name is not in this file. */
+  function parse2a(input) {
+    let j = input; if (typeof j === "string") j = JSON.parse(j);
+    const d = j && (j.data || j);
+    if (!d || !(Array.isArray(d.b2b) || Array.isArray(d.cdn) || Array.isArray(d.cdnr))) throw new Error("This does not look like a GSTR-2A JSON from the GST portal (no b2b or credit/debit note list found).");
+    const rows = [], own = d.gstin || "", period = String(d.fp || d.rtnprd || "");
+    (d.b2b || []).forEach((s) => (s.inv || []).forEach((x) => { const t = sumTax(x); rows.push({ kind: "Invoice", gstin: String(s.ctin || "").toUpperCase(), name: s.trdnm || "", period, filed: s.fldtr1 || "", no: String(x.inum || ""), date: isoDate(x.idt || x.dt), value: r2(Number(x.val) || 0),
+      taxable: t.taxable, igst: t.igst, cgst: t.cgst, sgst: t.sgst, cess: t.cess, itc: true, reason: "", reverse: String(x.rchrg || "N").toUpperCase() === "Y" }); }));
+    (d.cdn || d.cdnr || []).forEach((s) => (s.nt || []).forEach((x) => { const t = sumTax(x), debit = String(x.ntty || x.typ || "C").toUpperCase() === "D", sg = debit ? 1 : -1;
+      rows.push({ kind: debit ? "Invoice" : "Credit note", gstin: String(s.ctin || "").toUpperCase(), name: s.trdnm || "", period, filed: s.fldtr1 || "", no: String(x.nt_num || x.ntnum || ""), date: isoDate(x.nt_dt || x.dt), value: r2((Number(x.val) || 0) * sg),
+        taxable: r2(t.taxable * sg), igst: r2(t.igst * sg), cgst: r2(t.cgst * sg), sgst: r2(t.sgst * sg), cess: r2(t.cess * sg), itc: true, reason: "", reverse: false }); }));
     return { gstin: own, period, rows };
   }
 
@@ -98,5 +114,5 @@
       itcTotal: itc(rows2b), itcOnlyIn2b: itc(res.only2b), taxOnlyInBooks: 0,
     };
   }
-  return { parse2b, booksRows, reconcile, summary, normInv, nameScore, isoDate, GSTIN_RE };
+  return { parse2b, parse2a, booksRows, reconcile, summary, normInv, nameScore, isoDate, GSTIN_RE };
 });

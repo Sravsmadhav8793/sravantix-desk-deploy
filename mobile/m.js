@@ -1486,36 +1486,40 @@
   $("#stkRows").addEventListener("click", (e) => { const b = e.target.closest("[data-skdel]"); if (b) { ST.rows.splice(+b.dataset.skdel, 1); stockPaint(); } });
 
   /* ---------- GST 2B match: GSTR-2B JSON from the GST portal against the purchases in Tally ---------- */
-  const GS = { rows: [], meta: null, names: [], msg: "", loadedFor: null };
-  const gKey = () => "gst2b:" + (S.company || "");
-  async function gstLoad() { if (GS.loadedFor === S.company) return; GS.loadedFor = S.company; const v = await idbGet(gKey()); GS.rows = (v && v.rows) || []; GS.meta = (v && v.meta) || null; GS.names = (v && v.names) || []; GS.msg = ""; }
+  const mkGS = () => ({ rows: [], meta: null, names: [], msg: "", loadedFor: null, res: null });
+  const GM = { "2B": mkGS(), "2A": mkGS() };
+  let GS = GM["2B"], GK = "2B";
+  const useGS = (k) => { GK = k === "2A" ? "2A" : "2B"; GS = GM[GK]; };
+  const gKey = () => (GK === "2A" ? "gst2a:" : "gst2b:") + (S.company || "");
+  async function gstLoad() { for (const k of ["2B", "2A"]) { useGS(k); if (GS.loadedFor === S.company) continue; GS.loadedFor = S.company; const v = await idbGet(gKey()); GS.rows = (v && v.rows) || []; GS.meta = (v && v.meta) || null; GS.names = (v && v.names) || []; GS.msg = ""; } useGS("2B"); gxLoad(); }
   const gstSave = () => idbPut(gKey(), { rows: GS.rows, meta: GS.meta, names: GS.names });
   const mmYYYY = (p) => (/^\d{6}$/.test(p) ? ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+p.slice(0, 2) - 1] + " " + p.slice(2) : p);
-  function vGst() {
-    const up = `<div class="card"><h3>GSTR-2B file</h3><div class="dim" style="margin:0 0 10px">On the GST portal open Returns, pick the period, choose GSTR-2B and download the JSON file. Add it here and Desk matches each invoice with the purchases in your Tally books. The file is kept only in this browser. It is not sent to any server and nothing is filed.</div>
-      <label class="btn" style="display:inline-block;cursor:pointer">Add GSTR-2B JSON<input type="file" id="gstFile" accept=".json,application/json" multiple hidden></label>
-      ${GS.rows.length ? ` <button class="btn" data-gstclear="1">Clear</button>` : ""}<div class="hint ${/^Could not/.test(GS.msg) ? "dr-c" : ""}" style="margin-top:8px">${h(GS.msg)}</div>${GS.names.length ? `<div class="dim">Loaded: ${GS.names.map(h).join(", ")}</div>` : ""}</div>`;
-    if (!GS.rows.length) return `${stamp()}<h3>GST 2B match</h3>${up}`;
+  function vGstMatch(kind) {
+    useGS(kind); const KN = "GSTR-" + kind, Kn = kind;
+    const up = `<div class="card"><h3>${KN} file</h3><div class="dim" style="margin:0 0 10px">On the GST portal open Returns, pick the period, choose ${KN} and download the JSON file. Add it here and Desk matches each invoice with the purchases in your Tally books. The file is kept only in this browser. It is not sent to any server and nothing is filed.</div>
+      <label class="btn" style="display:inline-block;cursor:pointer">Add ${KN} JSON<input type="file" id="gstFile" data-gk="${kind}" accept=".json,application/json" multiple hidden></label>
+      ${GS.rows.length ? ` <button class="btn" data-gstclear="${kind}">Clear</button>` : ""}<div class="hint ${/^Could not/.test(GS.msg) ? "dr-c" : ""}" style="margin-top:8px">${h(GS.msg)}</div>${GS.names.length ? `<div class="dim">Loaded: ${GS.names.map(h).join(", ")}</div>` : ""}</div>`;
+    if (!GS.rows.length) return `<h3>${KN} match</h3>${up}`;
     const G = window.Gst, res = G.reconcile(GS.rows, D.vouchers || []), sm = G.summary(GS.rows, res); GS.res = res;
     const pr = GS.meta && GS.meta.periods ? GS.meta.periods.map(mmYYYY).join(", ") : "";
     const line = (r, extra) => ({ l: r.name || r.gstin, s: `${r.kind === "Credit note" ? "Credit note" : "Invoice"} ${r.no} · ${r.date ? r.date.split("-").reverse().join("-") : ""}${extra ? " · " + extra : ""}`, r: (r.value < 0 ? "-" : "") + money(r.value) });
     const sec = (t, n, body, note) => `<h3>${h(t)} (${n})</h3>${note ? `<div class="dim" style="margin:-4px 0 6px">${note}</div>` : ""}<div class="card">${n ? body : '<div class="rw"><div class="ok-c">None</div></div>'}</div>`;
     const bkLine = (b, extra) => ({ l: b.party || "(no party)", s: `${b.kind} ${b.no} · ${b.date.split("-").reverse().join("-")}${extra ? " · " + extra : ""}`, r: (b.value < 0 ? "-" : "") + money(b.value) });
-    const only = res.only2b.map((r, i) => { const x = line(r, (r.itc ? "ITC " : "ITC not allowed ") + money(r.igst + r.cgst + r.sgst)); return `<div class="rw"><div>${h(x.l)}<div class="dim">${h(x.s)}</div></div><div class="r">${h(x.r)}<br>${r.kind === "Invoice" ? `<button class="btn" data-gstenter="${i}">Enter in Tally</button>` : ""}</div></div>`; }).join("");
-    return `${stamp()}<h3>GST 2B match${pr ? " · " + h(pr) : ""}</h3>${up}
-      <div class="kpis"><div class="kpi"><small>In 2B</small><div class="big-n">${sm.docs}</div></div><div class="kpi"><small>Matched</small><div class="big-n ok-c">${sm.matched}</div></div><div class="kpi"><small>Needs a look</small><div class="big-n ${sm.differs + sm.only2b + sm.onlyBooks ? "dr-c" : "ok-c"}">${sm.differs + sm.probable + sm.only2b + sm.onlyBooks}</div></div></div>
-      <div class="dim">ITC shown in 2B for these files: ${money(sm.itcTotal)}${sm.only2b ? ` · of which on invoices not in your books: ${money(sm.itcOnlyIn2b)}` : ""}</div>
+    const only = res.only2b.map((r, i) => { const x = line(r, (r.itc ? "ITC " : "ITC not allowed ") + money(r.igst + r.cgst + r.sgst)); return `<div class="rw"><div>${h(x.l)}<div class="dim">${h(x.s)}</div></div><div class="r">${h(x.r)}<br>${r.kind === "Invoice" ? `<button class="btn" data-gstenter="${i}" data-gk="${kind}">Enter in Tally</button>` : ""}</div></div>`; }).join("");
+    return `<h3>${KN} match${pr ? " · " + h(pr) : ""}</h3>${up}
+      <div class="kpis"><div class="kpi"><small>In ${Kn}</small><div class="big-n">${sm.docs}</div></div><div class="kpi"><small>Matched</small><div class="big-n ok-c">${sm.matched}</div></div><div class="kpi"><small>Needs a look</small><div class="big-n ${sm.differs + sm.only2b + sm.onlyBooks ? "dr-c" : "ok-c"}">${sm.differs + sm.probable + sm.only2b + sm.onlyBooks}</div></div></div>
+      <div class="dim">ITC shown in ${Kn} for these files: ${money(sm.itcTotal)}${sm.only2b ? ` · of which on invoices not in your books: ${money(sm.itcOnlyIn2b)}` : ""}</div>
       ${sec("Amount differs", res.differs.length, rowsHtml(res.differs.map((m) => Object.assign(line(m.gst, "books " + money(m.book.value)), { r: "diff " + (m.diff < 0 ? "-" : "") + money(m.diff) }))), "Same invoice number, different total. Check which side is right.")}
       ${sec("Probably the same invoice", res.probable.length, rowsHtml(res.probable.map((m) => line(m.gst, "books no. " + m.book.no + " (" + (m.book.party || "") + ")"))), "Amount, date and name agree but the invoice number is written differently. Confirm before relying on it.")}
-      ${sec("In 2B, not in your books", res.only2b.length, only, "Supplier reported it and it is not booked. Use Enter in Tally to start a purchase entry.")}
-      ${sec("In your books, not in 2B", res.onlyBooks.length, rowsHtml(res.onlyBooks.map((b) => bkLine(b))), "Purchases dated in the same month that this 2B does not show. The supplier may not have filed yet, may be unregistered, or may have used another invoice number.")}
+      ${sec("In ${Kn}, not in your books", res.only2b.length, only, "Supplier reported it and it is not booked. Use Enter in Tally to start a purchase entry.")}
+      ${sec("In your books, not in ${Kn}", res.onlyBooks.length, rowsHtml(res.onlyBooks.map((b) => bkLine(b))), "Purchases dated in the same month that this ${Kn} file does not show. The supplier may not have filed yet, may be unregistered, or may have used another invoice number.")}
       <details class="card"><summary>Matched (${res.matched.length})</summary>${rowsHtml(res.matched.map((m) => line(m.gst)))}</details>
       <div class="dim">Matching uses invoice number, amount, date and supplier name. It points at entries to review and does not change Tally or file anything.</div>`;
   }
   async function gstAddFiles(files) {
     const G = window.Gst, add = [], names = [], periods = new Set(GS.meta && GS.meta.periods || []); let bad = "";
     for (const f of files) {
-      try { const x = G.parse2b(await f.text()); add.push(...x.rows); names.push(f.name + " (" + x.rows.length + ")"); if (x.period) periods.add(x.period); }
+      try { const x = (GK === "2A" ? G.parse2a : G.parse2b)(await f.text()); add.push(...x.rows); names.push(f.name + " (" + x.rows.length + ")"); if (x.period) periods.add(x.period); }
       catch (e) { bad = `Could not read ${f.name}: ${e.message}`; }
     }
     if (add.length) {
@@ -1527,11 +1531,11 @@
     GS.msg = bad || `Added ${add.length} document${add.length === 1 ? "" : "s"}.`;
     const el = $("#v-gst"); if (el) { try { await loadData(false, true); } catch {} el.innerHTML = vGst(); }
   }
-  document.addEventListener("change", (e) => { if (e.target.id === "gstFile" && e.target.files.length) { const fs = [...e.target.files]; e.target.value = ""; gstAddFiles(fs); } });
+  document.addEventListener("change", (e) => { if (e.target.id === "gstFile" && e.target.files.length) { useGS(e.target.dataset.gk); const fs = [...e.target.files]; e.target.value = ""; gstAddFiles(fs); } });
   document.addEventListener("click", async (e) => {
-    const c = e.target.closest("[data-gstclear]"); if (c) { GS.rows = []; GS.meta = null; GS.names = []; GS.msg = "Cleared."; await gstSave(); $("#v-gst").innerHTML = vGst(); return; }
+    const c = e.target.closest("[data-gstclear]"); if (c) { useGS(c.dataset.gstclear); GS.rows = []; GS.meta = null; GS.names = []; GS.msg = "Cleared."; await gstSave(); $("#v-gst").innerHTML = vGst(); return; }
     const b = e.target.closest("[data-gstenter]"); if (!b) return;
-    const r = GS.res && GS.res.only2b[+b.dataset.gstenter]; if (!r) return;
+    useGS(b.dataset.gk); const r = GS.res && GS.res.only2b[+b.dataset.gstenter]; if (!r) return;
     await showView("entry"); setType("Purchase");
     const set = (id, v) => { const el = $("#" + id); if (el && v !== undefined && v !== "") { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); } };
     const led = bestLedger(r.name); if (led) set("party", led);
@@ -1539,18 +1543,154 @@
     const tax = r.igst + r.cgst + r.sgst; if (r.taxable && tax) set("rate", String([0, 5, 12, 18, 28].reduce((a, x) => (Math.abs(x - (tax / r.taxable) * 100) < Math.abs(a - (tax / r.taxable) * 100) ? x : a), 18)));
     if (r.igst > 0) $("#inter").checked = true; else if (tax) $("#inter").checked = false;
     try { invCalc(); } catch {}
-    banner(`From GSTR-2B: ${r.name || r.gstin}, invoice ${r.no}. Check every field, then post.${led ? "" : " The supplier ledger was not found in Tally, so pick it yourself."}`, "ok");
+    banner(`From GSTR-${GK}: ${r.name || r.gstin}, invoice ${r.no}. Check every field, then post.${led ? "" : " The supplier ledger was not found in Tally, so pick it yourself."}`, "ok");
+  });
+
+
+  /* ---------- GST tab: returns, ledgers and payments, compliance. Each section says where its numbers come from. ---------- */
+  const GSEC = [
+    ["Tax returns", [["gstr1", "GSTR-1", "books"], ["gstr2a", "GSTR-2A", "file"], ["gstr2b", "GSTR-2B", "file"], ["gstr3b", "GSTR-3B", "books"], ["gstr8a", "GSTR-8A", "portal"], ["gstr9", "GSTR-9", "books"], ["cons", "Consolidated", "books"]]],
+    ["Ledgers & payments", [["eled", "E-Ledgers", "books"], ["chal", "Challans", "books"]]],
+    ["Compliance & actions", [["ims", "IMS Dashboard", "file"], ["notices", "Notices", "local"], ["bulk", "Bulk GSTIN Search", "local"]]],
+  ];
+  const GSRC = { books: "From your Tally books", file: "From a file you download from the GST portal", portal: "Needs a live connection to the GST portal, which is not built yet", local: "Kept in this browser, not sent anywhere" };
+  const GX = { sec: "gstr2b", ims: {}, notices: [], gstins: "", gres: null, nmsg: "", nf: {}, loadedFor: null };
+  const gxKey = () => "gstx:" + (S.company || "");
+  function gxLoad() { if (GX.loadedFor === S.company) return; GX.loadedFor = S.company; const v = ls.get(gxKey(), {}); GX.ims = v.ims || {}; GX.notices = v.notices || []; GX.gstins = v.gstins || ""; }
+  const gxSave = () => ls.set(gxKey(), { ims: GX.ims, notices: GX.notices, gstins: GX.gstins });
+  const noticesFor = (co) => (ls.get("gstx:" + co, {}).notices || []);
+  const GB = () => window.GstBooks, gfy = () => D.fy;
+  const gbCfg = () => S.cfg || {};
+  const dmy2 = (iso) => (iso ? iso.split("-").reverse().join("-") : "");
+  const mlabel = (k) => ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+k.slice(5) - 1] + " " + k.slice(2, 4);
+  const gnote = (t) => `<div class="dim" style="margin:8px 0">${t}</div>`;
+  const gtable = (head, rows, foot) => `<div class="card" style="overflow-x:auto"><table class="gt"><thead><tr>${head.map((x, i) => `<th${i ? ' class="n"' : ""}>${h(x)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td${i ? ' class="n"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody>${foot ? `<tfoot><tr>${foot.map((c, i) => `<td${i ? ' class="n"' : ""}><b>${c}</b></td>`).join("")}</tr></tfoot>` : ""}</table></div>`;
+  const csvBtn = (id) => `<button class="btn" data-gcsv="${id}" style="margin-top:6px">Download CSV</button>`;
+  const money0 = (n) => (Math.abs(n) < 0.005 ? "-" : money(n));
+  function gbMonthly() { return GB().monthly(D.ledgers, D.vouchers || [], gfy(), gbCfg()); }
+  function unknownNote(u) { return u.length ? `<div class="warn">I could not tell if these GST ledgers collect tax or hold input credit, so they are left out: ${u.slice(0, 4).map(h).join(", ")}. Name them with Output or Input, or set the GST ledger names in Setup.</div>` : ""; }
+
+  function sGstr1() {
+    const m = gbMonthly(), t = GB().total(m.rows), rows = m.rows.filter((r) => r.invoices || r.notes || r.tax || r.taxable);
+    return `<h3>GSTR-1: outward supplies as booked</h3>${unknownNote(m.unknown)}${rows.length ? gtable(["Month", "Invoices", "Taxable", "CGST", "SGST", "IGST"], rows.map((r) => [mlabel(r.month), r.invoices + (r.notes ? ` (+${r.notes} notes)` : ""), money0(r.taxable), money0(r.cgst), money0(r.sgst), money0(r.igst)]), ["FY total", t.invoices, money0(t.taxable), money0(t.cgst), money0(t.sgst), money0(t.igst)]) + csvBtn("gstr1") : '<div class="card"><div class="rw"><div class="hint">No sales found in this financial year.</div></div></div>'}
+      ${gnote("Worked out from the Sales and Credit Note vouchers in Tally. It has no customer GSTIN or item data, so the B2B, B2C and HSN tables cannot be built here. Compare these totals with the GSTR-1 summary on the portal before you file. Nothing is filed from Desk.")}`;
+  }
+  function sGstr3b() {
+    const m = gbMonthly(), rows = m.rows.filter((r) => r.taxable || r.tax || r.itc), t = GB().total(m.rows);
+    return `<h3>GSTR-3B: tax and credit as booked</h3>${unknownNote(m.unknown)}${rows.length ? gtable(["Month", "Outward taxable (3.1)", "Tax collected", "Input credit booked (4)", "Net to pay"], rows.map((r) => [mlabel(r.month), money0(r.taxable), money0(r.tax), money0(r.itc), `<span class="${r.net > 0 ? "dr-c" : ""}">${money0(r.net)}</span>`]), ["FY total", money0(t.taxable), money0(t.tax), money0(t.itc), money0(t.net)]) + csvBtn("gstr3b") : '<div class="card"><div class="rw"><div class="hint">No GST entries found in this financial year.</div></div></div>'}
+      ${gnote("Input credit is what your books show in the input GST ledgers. It is not checked for eligibility (blocked credit, Section 17(5), reversals) and not matched with GSTR-2B, so take it to your tax professional. The GSTR-3B tables for inward reverse charge, interest and late fee are not built.")}`;
+  }
+  function sGstr9() {
+    const m = gbMonthly(), t = GB().total(m.rows), pay = GB().gstPayments(D.ledgers, D.vouchers || [], gbCfg(), gfy().from, gfy().to), paid = Math.round(pay.reduce((s, x) => s + x.amount, 0) * 100) / 100;
+    const row = (l, v) => `<div class="hrow"><span>${l}</span><b>${money0(v)}</b></div>`;
+    return `<h3>GSTR-9: the year in one view</h3>${unknownNote(m.unknown)}<div class="card" style="padding:12px 16px">
+      ${row("Outward taxable value", t.taxable)}${row("CGST collected", t.cgst)}${row("SGST collected", t.sgst)}${row("IGST collected", t.igst)}${row("Total tax collected", t.tax)}${row("Input credit booked", t.itc)}${row("Net tax for the year", t.net)}${row("GST paid, as booked", paid)}${row("Still to pay (or excess paid)", Math.round((t.net - paid) * 100) / 100)}</div>
+      ${gnote(`${t.invoices} sales invoices and ${t.notes} credit notes in ${h(gfy().label || "this year")}. This is a books-side summary to prepare from. GSTR-9 tables 4 to 18 (HSN, demand and refund, differences from the returns you filed) need the filed returns from the portal.`)}`;
+  }
+  function sCons() {
+    const m = gbMonthly(), G2 = GM["2B"], by = {};
+    G2.rows.forEach((r) => { if (!/^\d{6}$/.test(r.period) || !r.itc) return; const k = r.period.slice(2) + "-" + r.period.slice(0, 2); by[k] = Math.round(((by[k] || 0) + r.igst + r.cgst + r.sgst) * 100) / 100; });
+    const pay = GB().gstPayments(D.ledgers, D.vouchers || [], gbCfg(), gfy().from, gfy().to), pm = {}; pay.forEach((p) => { const k = p.date.slice(0, 7); pm[k] = Math.round(((pm[k] || 0) + p.amount) * 100) / 100; });
+    const rows = m.rows.filter((r) => r.taxable || r.tax || r.itc || by[r.month] || pm[r.month]), t = GB().total(m.rows);
+    const has2b = Object.keys(by).length > 0;
+    return `<h3>Consolidated: every month side by side</h3>${unknownNote(m.unknown)}${rows.length ? gtable(["Month", "Taxable", "Tax collected", "Credit in books", "Credit in 2B file", "Net to pay", "Paid, as booked"], rows.map((r) => [mlabel(r.month), money0(r.taxable), money0(r.tax), money0(r.itc), by[r.month] !== undefined ? `<span class="${Math.abs(by[r.month] - r.itc) >= 1 ? "dr-c" : ""}">${money0(by[r.month])}</span>` : "-", money0(r.net), money0(pm[r.month] || 0)]), ["FY total", money0(t.taxable), money0(t.tax), money0(t.itc), has2b ? money0(Object.values(by).reduce((a, b) => a + b, 0)) : "-", money0(t.net), money0(pay.reduce((s, x) => s + x.amount, 0))]) + csvBtn("cons") : '<div class="card"><div class="rw"><div class="hint">No GST entries found in this financial year.</div></div></div>'}
+      ${gnote(has2b ? "Credit in 2B file comes from the GSTR-2B files you added. Red means it differs from the credit booked by a rupee or more. Months without a file show a dash." : "Add GSTR-2B files in the GSTR-2B section and their credit shows here next to what your books hold.")}`;
+  }
+  function sGstr8a() {
+    return `<h3>GSTR-8A: tax collected at source</h3><div class="card"><div class="rw"><div><b>Not available yet</b><div class="dim">GSTR-8A lists the TCS that e-commerce operators deposited against your sales. It exists only on the GST portal and there is no standard file to download for it, so Desk cannot show real figures. It will appear here when the live portal connection is built. Nothing is estimated in the meantime.</div></div></div></div>`;
+  }
+  function sEled() {
+    const b = GB().gstBalances(D.ledgers, gbCfg()), out = b.filter((x) => x.dir === "out"), inn = b.filter((x) => x.dir === "in"), oth = b.filter((x) => !x.dir);
+    const list = (xs) => xs.length ? rowsHtml(xs.map((x) => ({ l: x.name, r: money(Math.abs(x.closing)) + (x.closing < 0 ? " Dr" : " Cr"), id: x.name }))) : '<div class="rw"><div class="hint">None found.</div></div>';
+    return `<h3>E-Ledgers: GST balances in your books</h3><h3>Tax collected (liability)</h3><div class="card">${list(out)}</div><h3>Input credit</h3><div class="card">${list(inn)}</div>${oth.length ? `<h3>Not classified</h3><div class="card">${list(oth)}</div>` : ""}
+      ${gnote("These are the GST ledgers in Tally. The portal's Electronic Cash, Credit and Liability ledgers are separate records that only the portal holds. Compare the two when you reconcile; Desk cannot read the portal's balances yet.")}`;
+  }
+  function sChal() {
+    const pay = GB().gstPayments(D.ledgers, D.vouchers || [], gbCfg(), gfy().from, gfy().to), tot = Math.round(pay.reduce((s, x) => s + x.amount, 0) * 100) / 100;
+    return `<h3>Challans: GST payments in your books</h3>${pay.length ? `<div class="card">${rowsHtml(pay.map((x) => ({ l: x.ledger, s: `${dmy2(x.date)} · ${x.type} ${x.number}${x.reference ? " · " + h(x.reference) : ""}`, r: money(x.amount) })))}<div class="rw"><div><b>Total in ${h(gfy().label || "this year")}</b></div><div class="r"><b>${money(tot)}</b></div></div></div>` : '<div class="card"><div class="rw"><div class="hint">No payments to GST ledgers found in this financial year.</div></div></div>'}
+      ${gnote("Found by looking for Payment, Contra and Journal entries that debit a GST ledger. The challan number (CPIN) and the portal's payment status are not in Tally, so match them with the portal's Challan History yourself.")}`;
+  }
+  const imsKey = (r) => [r.gstin, window.Gst.normInv(r.no), r.kind, r.value].join("|");
+  function sIms() {
+    const G = window.Gst, rows = GM["2B"].rows;
+    if (!rows.length) return `<h3>IMS: decide on each supplier invoice</h3><div class="card"><div class="rw"><div class="hint">Add your GSTR-2B file in the GSTR-2B section first. This list is built from it.</div></div></div>`;
+    const res = G.reconcile(rows, D.vouchers || []), st = new Map();
+    res.matched.forEach((m) => st.set(m.gst, "Matched")); res.differs.forEach((m) => st.set(m.gst, "Amount differs")); res.probable.forEach((m) => st.set(m.gst, "Probably same")); res.only2b.forEach((r) => st.set(r, "Not in books"));
+    const sug = (s) => (s === "Matched" ? "accept" : "pending"), dec = (r) => GX.ims[imsKey(r)] || "";
+    const cnt = { accept: 0, reject: 0, pending: 0, none: 0 }; rows.forEach((r) => { const d = dec(r); if (d) cnt[d]++; else cnt.none++; });
+    const line = (r, i) => { const s = st.get(r) || "Not in books", d = dec(r), key = h(imsKey(r)); return `<div class="rw" style="flex-wrap:wrap"><div>${h(r.name || r.gstin)}<div class="dim">${h(r.kind)} ${h(r.no)} · ${dmy2(r.date)} · ${h(s)} · credit ${money(r.igst + r.cgst + r.sgst)}</div><div class="dim">Suggested: ${sug(s)}</div></div>
+      <div class="r"><div class="range quick" style="margin:0">${["accept", "reject", "pending"].map((a) => `<button data-ims="${key}" data-act="${a}" class="${d === a ? "on" : ""}">${a[0].toUpperCase() + a.slice(1)}</button>`).join("")}</div></div></div>`; };
+    return `<h3>IMS: decide on each supplier invoice</h3><div class="kpis"><div class="kpi"><small>Accept</small><div class="big-n ok-c">${cnt.accept}</div></div><div class="kpi"><small>Reject</small><div class="big-n dr-c">${cnt.reject}</div></div><div class="kpi"><small>Pending</small><div class="big-n">${cnt.pending}</div></div><div class="kpi"><small>Not decided</small><div class="big-n">${cnt.none}</div></div></div>
+      <div class="range quick"><button data-imsall="accept">Accept all matched</button>${csvBtn("ims")}</div>
+      <div class="card">${rows.map(line).join("")}</div>
+      ${gnote("The suggestion follows the match: matched invoices to accept, everything else to pending until you have checked it. Your decisions are saved in this browser and exported as CSV. They do not change anything on the GST portal. Apply them on the portal's IMS screen until the live connection exists.")}`;
+  }
+  function sNotices() {
+    const f = GX.nf, today0 = today(), open = GX.notices.filter((n) => n.status !== "Closed").length;
+    const dl = (d) => Math.round((Date.parse(d + "T00:00:00Z") - Date.parse(today0 + "T00:00:00Z")) / 86400000);
+    const list = GX.notices.slice().sort((a, b) => (a.status === "Closed") - (b.status === "Closed") || (a.due || "9999") .localeCompare(b.due || "9999")).map((n) => { const d = n.due && n.status !== "Closed" ? dl(n.due) : null;
+      return `<div class="rw" style="flex-wrap:wrap"><div><b>${h(n.form || "Notice")}</b> ${h(n.ref || "")}<div class="dim">Received ${dmy2(n.recd)}${n.due ? " · reply by " + dmy2(n.due) : ""}${n.amount ? " · " + money(n.amount) : ""}</div>${n.note ? `<div class="dim">${h(n.note)}</div>` : ""}</div>
+        <div class="r"><span class="${d !== null && d < 0 ? "dr-c" : d !== null && d <= 7 ? "warn-c" : ""}">${d === null ? "" : d < 0 ? Math.abs(d) + " days overdue" : d === 0 ? "due today" : d + " days left"}</span><br><select data-nst="${n.id}">${["Open", "Replied", "Closed"].map((s) => `<option ${n.status === s ? "selected" : ""}>${s}</option>`).join("")}</select> <button class="btn" data-ndel="${n.id}" style="min-height:30px;padding:2px 8px">Delete</button></div></div>`; }).join("");
+    return `<h3>Notices${open ? " · " + open + " open" : ""}</h3>${GX.nmsg ? `<div class="hint">${h(GX.nmsg)}</div>` : ""}<div class="card"><div class="row2"><label>Form or section<input id="nForm" list="nforms" placeholder="DRC-01A, ASMT-10, REG-03" value="${h(f.form || "")}"></label><label>Notice number<input id="nRef" value="${h(f.ref || "")}"></label></div>
+      <datalist id="nforms"><option value="DRC-01A"><option value="DRC-01"><option value="ASMT-10"><option value="REG-03"><option value="GST-ADT-01"><option value="RFD-08"><option value="Section 73"><option value="Section 74"></datalist>
+      <div class="row2"><label>Date received<input type="date" id="nRecd" value="${h(f.recd || today0)}"></label><label>Reply due<input type="date" id="nDue" value="${h(f.due || "")}"></label></div>
+      <div class="row2"><label>Amount demanded (optional)<input id="nAmt" inputmode="decimal" value="${h(f.amount || "")}"></label><label>Note<input id="nNote" value="${h(f.note || "")}"></label></div>
+      <button class="btn primary" data-nadd="1" style="margin-top:8px">Add notice</button></div>
+      <div class="card">${list || '<div class="rw"><div class="hint">No notices recorded.</div></div>'}</div>
+      ${gnote("You type each notice in. The portal's notice list is not read automatically yet. Open notices with a reply date show under Coming up on the Overview. Reply deadlines are the dates printed on the notice, so check them against the original.")}`;
+  }
+  function sBulk() {
+    const r = GX.gres, ok = r ? r.filter((x) => x.ok).length : 0;
+    return `<h3>Bulk GSTIN check</h3><div class="card"><label>Paste GSTINs, one per line or separated by commas<textarea id="bgIn" rows="6" placeholder="29ABCDE1234F1Z5">${h(GX.gstins)}</textarea></label><button class="btn primary" data-bgrun="1" style="margin-top:8px">Check</button></div>
+      ${r ? `<div class="dim" style="margin:6px 0">${ok} of ${r.length} are well formed.</div><div class="card">${rowsHtml(r.map((x) => ({ l: x.gstin, s: x.ok ? `${x.state} · PAN ${x.pan}` : x.reason, r: x.ok ? "Valid format" : "Check", rs: x.ok ? "" : "error" })))}</div>${csvBtn("bulk")}` : ""}
+      ${gnote("This checks the format, the state code and the check character, so it catches typing mistakes. Whether a registration is active, suspended or cancelled can only be seen on the GST portal's Search Taxpayer page, which asks for a captcha, so Desk cannot do that in bulk.")}`;
+  }
+  function vGst() {
+    gxLoad();
+    const nav = GSEC.map(([g, items]) => `<div class="dim" style="margin:10px 0 4px">${g}</div><div class="range gsec">${items.map(([k, n]) => `<button data-gsec="${k}" class="${GX.sec === k ? "on" : ""}">${n}</button>`).join("")}</div>`).join("");
+    const src = GSEC.flatMap((x) => x[1]).find((x) => x[0] === GX.sec) || GSEC[0][1][2];
+    const body = { gstr1: sGstr1, gstr2a: () => vGstMatch("2A"), gstr2b: () => vGstMatch("2B"), gstr3b: sGstr3b, gstr8a: sGstr8a, gstr9: sGstr9, cons: sCons, eled: sEled, chal: sChal, ims: sIms, notices: sNotices, bulk: sBulk }[src[0]]();
+    return `${stamp()}${nav}<div class="hint" style="margin:10px 0 0">${h(GSRC[src[2]])}</div>${body}`;
+  }
+  const gcsvData = (id) => {
+    const R2 = window.Reports;
+    if (id === "bulk") return ["gstin-check", R2.csv(["GSTIN", "Valid format", "State", "PAN", "Problem"], (GX.gres || []).map((x) => [x.gstin, x.ok ? "yes" : "no", x.state || "", x.pan || "", x.reason]))];
+    if (id === "ims") return ["ims-decisions", R2.csv(["Supplier GSTIN", "Supplier", "Document", "Number", "Date", "Credit", "Decision"], GM["2B"].rows.map((r) => [r.gstin, r.name, r.kind, r.no, r.date, (r.igst + r.cgst + r.sgst).toFixed(2), GX.ims[imsKey(r)] || ""]))];
+    const m = gbMonthly().rows;
+    if (id === "gstr1") return ["gstr1-books", R2.csv(["Month", "Invoices", "Credit notes", "Taxable", "CGST", "SGST", "IGST"], m.map((r) => [r.month, r.invoices, r.notes, r.taxable, r.cgst, r.sgst, r.igst]))];
+    if (id === "gstr3b") return ["gstr3b-books", R2.csv(["Month", "Outward taxable", "Tax collected", "Input credit booked", "Net to pay"], m.map((r) => [r.month, r.taxable, r.tax, r.itc, r.net]))];
+    return ["gst-consolidated", R2.csv(["Month", "Taxable", "CGST", "SGST", "IGST", "Credit CGST", "Credit SGST", "Credit IGST", "Net to pay"], m.map((r) => [r.month, r.taxable, r.cgst, r.sgst, r.igst, r.itcCgst, r.itcSgst, r.itcIgst, r.net]))];
+  };
+  document.addEventListener("input", (e) => {
+    const i = e.target.id; if (i === "bgIn") { GX.gstins = e.target.value; gxSave(); }
+    const map = { nForm: "form", nRef: "ref", nRecd: "recd", nDue: "due", nAmt: "amount", nNote: "note" }; if (map[i]) GX.nf[map[i]] = e.target.value;
+  });
+  document.addEventListener("change", (e) => { const i = e.target.dataset && e.target.dataset.nst; if (i) { const n = GX.notices.find((x) => x.id === i); if (n) { n.status = e.target.value; gxSave(); rerender(); } } });
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-gsec],[data-ims],[data-imsall],[data-gcsv],[data-nadd],[data-ndel],[data-bgrun]"); if (!t) return; const d = t.dataset; gxLoad();
+    if (d.gsec) { GX.sec = d.gsec; GX.nmsg = ""; rerender(); }
+    else if (d.ims) { const k = d.ims, cur = GX.ims[k]; if (cur === d.act) delete GX.ims[k]; else GX.ims[k] = d.act; gxSave(); rerender(true); }
+    else if (d.imsall) { const G = window.Gst, res = G.reconcile(GM["2B"].rows, D.vouchers || []); res.matched.forEach((m) => { GX.ims[imsKey(m.gst)] = "accept"; }); gxSave(); rerender(); }
+    else if (d.gcsv) { const [name, text] = gcsvData(d.gcsv), a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + text], { type: "text/csv;charset=utf-8" })); a.download = name + "-" + today() + ".csv"; document.body.appendChild(a); a.click(); a.remove(); }
+    else if (d.nadd) { const f = GX.nf; if (!f.form && !f.ref) { GX.nmsg = "Enter the form or the notice number."; rerender(); return; } if (f.due && f.recd && f.due < f.recd) { GX.nmsg = "The reply date is before the date received."; rerender(); return; }
+      GX.notices.push({ id: String(Date.now()), form: (f.form || "").trim(), ref: (f.ref || "").trim(), recd: f.recd || today(), due: f.due || "", amount: parseFloat(f.amount) || 0, note: (f.note || "").trim(), status: "Open" }); GX.nf = {}; GX.nmsg = "Notice added."; gxSave(); rerender(); }
+    else if (d.ndel) { if (confirm("Delete this notice record?")) { GX.notices = GX.notices.filter((x) => x.id !== d.ndel); gxSave(); rerender(); } }
+    else if (d.bgrun) { GX.gres = GB().parseGstins(GX.gstins); rerender(); }
   });
 
   /* ---------- compliance calendar ---------- */
   const calOpts = () => ({ gst: !!(S.prof && S.prof.gstin) || (S.prof && S.prof.gstFreq) !== undefined, gstFreq: (S.prof && S.prof.gstFreq) || "monthly", tds: addonOn("tds"), advanceTax: true });
   const calDate = (d) => new Date(d + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  function noticeRows() {
+    const t = today(), list = noticesFor(S.company).filter((n) => n.status === "Open" && n.due).map((n) => ({ n, days: Math.round((Date.parse(n.due + "T00:00:00Z") - Date.parse(t + "T00:00:00Z")) / 86400000) })).filter((x) => x.days <= 45).sort((a, b) => a.days - b.days);
+    return list.map(({ n, days }) => `<div class="rw tap" data-v-go="gst"><div>Notice reply: ${h(n.form || "Notice")} ${h(n.ref || "")}<div class="dim">From your Notices list in the GST tab</div></div><div class="r ${days < 0 ? "dr-c" : days <= 3 ? "warn-c" : ""}">${calDate(n.due)}<div class="dim">${days < 0 ? Math.abs(days) + " days overdue" : days === 0 ? "today" : "in " + days + " days"}</div></div></div>`).join("");
+  }
   function calCard() {
     const o = calOpts(), t = today(), up = window.Cal.upcoming(t, o, 45), rc = window.Cal.recent(t, o);
     const row = (x) => `<div class="rw"><div>${h(x.title)}<div class="dim">${h(x.detail)}</div></div><div class="r ${x.days < 0 ? "dr-c" : x.days <= 3 ? "warn-c" : ""}">${calDate(x.date)}<div class="dim">${x.days < 0 ? Math.abs(x.days) + " days ago" : x.days === 0 ? "today" : x.days === 1 ? "tomorrow" : "in " + x.days + " days"}</div></div></div>`;
     return `<div class="card"><div class="ageh"><b>Coming up</b><span class="dim" style="margin:0">Standard due dates. Extensions are announced on the portals, so check there before you file.</span></div>
       <div class="range quick"><button data-calfreq="monthly" class="${o.gstFreq === "monthly" ? "on" : ""}">GST monthly</button><button data-calfreq="quarterly" class="${o.gstFreq === "quarterly" ? "on" : ""}">GST quarterly (QRMP)</button></div>
-      ${rc.length ? `<div class="dim" style="margin-top:6px">Just passed</div>${rc.map(row).join("")}` : ""}${up.slice(0, 6).map(row).join("") || '<div class="rw"><div class="dim">Nothing due in the next 45 days.</div></div>'}</div>`;
+      ${noticeRows()}${rc.length ? `<div class="dim" style="margin-top:6px">Just passed</div>${rc.map(row).join("")}` : ""}${up.slice(0, 6).map(row).join("") || '<div class="rw"><div class="dim">Nothing due in the next 45 days.</div></div>'}</div>`;
   }
   document.addEventListener("click", async (e) => { const b = e.target.closest("[data-calfreq]"); if (!b) return; S.prof = S.prof || {}; S.prof.gstFreq = b.dataset.calfreq; try { await saveProf(); } catch {} rerender(); });
   function calNotify() {

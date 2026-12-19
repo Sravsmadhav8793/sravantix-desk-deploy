@@ -537,3 +537,5 @@ body:has(#gate:not([hidden])) header b{visibility:visible}
 .warn-c{color:#b45309}
 
 .tapn{cursor:pointer}.tapn:hover{opacity:.85}.tapn:focus-visible{outline:2px solid var(--brand,#1b5fa8);outline-offset:2px}.prove .rw small{display:block}.ok-c{color:#0b7a4b}
+
+.gt{width:100%;border-collapse:collapse;font-size:13px}.gt th,.gt td{padding:7px 8px;border-bottom:1px solid var(--line,#e5e7eb);text-align:left;white-space:nowrap}.gt th.n,.gt td.n{text-align:right}.gt tfoot td{border-top:2px solid var(--line,#cbd5e1);border-bottom:0}.gsec{flex-wrap:wrap}

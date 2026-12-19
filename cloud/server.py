@@ -181,6 +181,7 @@ STATIC = {
     "/core.js": ("core.js", "application/javascript; charset=utf-8"), "/xlsx.js": ("lib/xlsx.full.min.js", "application/javascript; charset=utf-8"), "/pdf.js": ("lib/pdf.min.js", "application/javascript; charset=utf-8"), "/pdf.worker.js": ("lib/pdf.worker.min.js", "application/javascript; charset=utf-8"),
     "/ask.js": ("mobile/ask.js", "application/javascript; charset=utf-8"),
     "/gst.js": ("mobile/gst.js", "application/javascript; charset=utf-8"),
+    "/gstbooks.js": ("mobile/gstbooks.js", "application/javascript; charset=utf-8"),
     "/calendar.js": ("mobile/calendar.js", "application/javascript; charset=utf-8"),
     "/learn.js": ("mobile/learn.js", "application/javascript; charset=utf-8"),
     "/payrun.js": ("mobile/payrun.js", "application/javascript; charset=utf-8"),
