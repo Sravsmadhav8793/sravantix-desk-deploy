@@ -194,7 +194,7 @@
       const taxable = Math.round(parseFloat($("#taxable").value) * 100) / 100, rate = parseFloat($("#rate").value) || 0, total = parseFloat($("#invTotal").value) || 0, inv = $("#ref").value.trim();
       if (!(taxable > 0)) throw new Error("Enter the taxable amount.");
       if (!inv) throw new Error("Enter the invoice number.");
-      const o = { date, party, taxable, rate, invoiceNo: inv, total, narration: $("#narr").value.trim(), inter: $("#inter").checked, purchaseLedger: $("#invLed").value.trim(), salesLedger: $("#invLed").value.trim() };
+      const o = { date, party, taxable, rate, invoiceNo: inv, total, narration: $("#narr").value.trim(), inter: $("#inter").checked, purchaseLedger: $("#invLed").value.trim(), salesLedger: $("#invLed").value.trim(), items: stockLines() };
       if (t === "Purchase") { const g = $("#gstin").value.trim().toUpperCase(); if (g && !/^\d{2}[A-Z0-9]{13}$/.test(g)) throw new Error("GSTIN should be 15 characters."); if (g) { o.gstin = g; o.inter = !window.Entries.isIntra(g) ? true : $("#inter").checked; } o.tdsRate = parseFloat($("#ptds").value) || 0; }
       const v = t === "Sales" ? window.Entries.salesVoucher(o, S.cfg) : window.Entries.purchaseVoucher(o, S.cfg);
       let invMeta = null;
@@ -244,7 +244,7 @@
         if (checkFailed || outFy) p.dupMaybe = true;   // button becomes "Post anyway": one more deliberate tap
       }
       S.pending = p; p.block = block;
-      $("#rvLines").innerHTML = p.vouchers.map((v) => `<div style="margin-top:10px"><b>${h(v.type)}</b> <small>${h(v.date)}${v.reference ? " · Ref " + h(v.reference) : ""}</small></div>` + v.lines.map((l) => `<div class="ln"><span class="${l.drCr}">${l.drCr === "dr" ? "Dr" : "Cr"} ${h(l.ledger)}</span><b>${inr(l.amount)}</b></div>`).join("") + `<div class="hint">${h(v.narration)}</div>`).join("");
+      $("#rvLines").innerHTML = p.vouchers.map((v) => `<div style="margin-top:10px"><b>${h(v.type)}</b> <small>${h(v.date)}${v.reference ? " · Ref " + h(v.reference) : ""}</small></div>` + (v.items || []).map((i) => `<div class="ln"><span>Stock: ${h(i.item)} · ${h(i.qty)} ${h(i.unit || "")} × ${inr(i.rate)}</span><b>${inr(i.amount)}</b></div>`).join("") + v.lines.map((l) => `<div class="ln"><span class="${l.drCr}">${l.drCr === "dr" ? "Dr" : "Cr"} ${h(l.ledger)}</span><b>${inr(l.amount)}</b></div>`).join("") + `<div class="hint">${h(v.narration)}</div>`).join("");
       $("#rvWarn").innerHTML = (block ? `<div class="warn bad">${h(block)}</div>` : "") + (warn ? `<div class="warn">${h(warn)}</div>` : "") + (S.dry ? `<div class="warn">Dry run is ON: nothing will be sent to Tally.</div>` : "");
       $("#rvPost").disabled = !!block; $("#rvPost").textContent = S.dry ? "Dry run" : p.dupMaybe ? "Post anyway" : "Post to Tally";
       $("#review").hidden = false; window.scrollTo(0, 0);
@@ -271,7 +271,7 @@
       S.log = S.log.slice(0, 60); ls.set("adm_log", S.log);
       $("#review").hidden = true;
       if (S.dry) banner("Dry run done. Nothing was sent. Untick Dry run to post for real.", "ok");
-      else { banner(S.sentForApproval ? `Sent ${p.vouchers.length} entr${p.vouchers.length > 1 ? "ies" : "y"} for approval. An accountant will review ${p.vouchers.length > 1 ? "them" : "it"}.` : `Sent ${p.vouchers.length} entr${p.vouchers.length > 1 ? "ies" : "y"} to the queue. Status shows below.`, "ok"); S.sentForApproval = false; $("#amount").value = ""; $("#ref").value = ""; $("#narr").value = ""; $("#taxable").value = ""; $("#invTotal").value = ""; $("#ptds").value = ""; updateTds(); invCalc(); }
+      else { banner(S.sentForApproval ? `Sent ${p.vouchers.length} entr${p.vouchers.length > 1 ? "ies" : "y"} for approval. An accountant will review ${p.vouchers.length > 1 ? "them" : "it"}.` : `Sent ${p.vouchers.length} entr${p.vouchers.length > 1 ? "ies" : "y"} to the queue. Status shows below.`, "ok"); S.sentForApproval = false; $("#amount").value = ""; $("#ref").value = ""; $("#narr").value = ""; $("#taxable").value = ""; $("#invTotal").value = ""; $("#ptds").value = ""; updateTds(); invCalc(); stockClear(); }
       if (p.invMeta) showInvShare(p.invMeta);
     } catch (err) { $("#review").hidden = true; banner("Not sent: " + err.message, "bad"); }
     btn.disabled = false; renderChips(); renderLog(); refreshQueue();
@@ -1294,6 +1294,31 @@
   }
   window.addEventListener("offline", () => banner("You are offline. Showing the last data this device loaded.", "bad"));
   window.addEventListener("online", () => banner(""));
+
+
+  /* ---------- stock items on a Sales or Purchase entry ---------- */
+  const ST = { rows: [] };
+  const stockLines = () => ST.rows.filter((r) => r.item && Number(r.qty) > 0).map((r) => { const it = (D.stock || []).find((x) => x.name === r.item); return { item: r.item, qty: Number(r.qty), rate: Number(r.rate) || 0, unit: it ? it.unit : "" }; });
+  function stockPaint() {
+    $("#stkList").innerHTML = (D.stock || []).map((x) => `<option value="${h(x.name)}">`).join("");
+    $("#stkRows").innerHTML = ST.rows.map((r, i) => `<div class="row2 stkrow" style="align-items:end"><label>Item<input data-sk="item" data-i="${i}" list="stkList" value="${h(r.item)}" placeholder="Item name" autocapitalize="off"></label><label>Qty<input data-sk="qty" data-i="${i}" inputmode="decimal" value="${h(r.qty)}"></label><label>Rate ₹<input data-sk="rate" data-i="${i}" inputmode="decimal" value="${h(r.rate)}"></label><button type="button" class="btn" data-skdel="${i}" style="min-height:44px">Remove</button></div>`).join("");
+    stockSum();
+  }
+  function stockSum() {
+    const ls_ = stockLines(), sum = Math.round(ls_.reduce((a, r) => a + r.qty * r.rate, 0) * 100) / 100, tx = $("#taxable");
+    tx.readOnly = ls_.length > 0; if (ls_.length) { tx.value = sum ? String(sum) : ""; invCalc(); }
+    const bad = ST.rows.filter((r) => r.item && !(D.stock || []).some((x) => x.name === r.item));
+    $("#stkInfo").textContent = bad.length ? `"${bad[0].item}" is not a stock item in Tally. Pick it from the list.` : ls_.length ? `${ls_.length} item${ls_.length === 1 ? "" : "s"}, taxable total ${inr(sum)}.` : "";
+  }
+  function stockClear() { ST.rows = []; stockPaint(); }
+  $("#stkBox").addEventListener("toggle", async () => { if (!$("#stkBox").open) return; try { await loadStock(); } catch (e) { $("#stkInfo").textContent = "Could not read stock items from Tally: " + e.message; } if (!ST.rows.length) ST.rows.push({ item: "", qty: "", rate: "" }); stockPaint(); });
+  $("#stkAdd").onclick = () => { ST.rows.push({ item: "", qty: "", rate: "" }); stockPaint(); };
+  $("#stkRows").addEventListener("input", (e) => {
+    const d = e.target.dataset; if (!d.sk) return; const r = ST.rows[+d.i]; r[d.sk] = e.target.value;
+    if (d.sk === "item") { const it = (D.stock || []).find((x) => x.name === r.item); if (it && !r.rate && it.qty > 0 && it.value > 0) { r.rate = String(Math.round((it.value / it.qty) * 100) / 100); const rt = e.target.closest(".stkrow").querySelector('[data-sk="rate"]'); if (rt) rt.value = r.rate; } }
+    stockSum();
+  });
+  $("#stkRows").addEventListener("click", (e) => { const b = e.target.closest("[data-skdel]"); if (b) { ST.rows.splice(+b.dataset.skdel, 1); stockPaint(); } });
 
   /* icons on the bottom tabs */
   (function () {

@@ -20,7 +20,8 @@
     if (g.sgst) lines.push({ ledger: cfg.outSgst, drCr: "cr", amount: g.sgst });
     if (g.igst) lines.push({ ledger: cfg.outIgst, drCr: "cr", amount: g.igst });
     if (Math.abs(diff) >= 0.005) lines.push({ ledger: cfg.roundOffLedger, drCr: diff > 0 ? "cr" : "dr", amount: Math.abs(diff) });
-    return { type: "Sales", date: o.date, reference: o.invoiceNo || "", narration: (o.narration || `Sales invoice ${o.invoiceNo || ""} to ${o.party}`).slice(0, 240), lines, total };
+    const v = { type: "Sales", date: o.date, reference: o.invoiceNo || "", narration: (o.narration || `Sales invoice ${o.invoiceNo || ""} to ${o.party}`).slice(0, 240), lines, total };
+    return withItems(v, o, o.salesLedger || cfg.salesLedger);
   }
 
   function purchaseVoucher(o, cfgIn) {
@@ -32,7 +33,20 @@
       purchaseLedger: o.purchaseLedger || "", tdsRate: o.tdsRate || 0, tdsLedger: o.tdsLedger || cfg.tdsLedger };
     const v = Invoice.purchaseVoucher(inv, cfg);
     if (o.narration) v.narration = o.narration.slice(0, 240);
-    return Object.assign(v, { total });
+    Object.assign(v, { total });
+    const pl = v.lines.find((l) => l.drCr === "dr" && l.ledger !== o.party && !/cgst|sgst|igst|round|tds/i.test(l.ledger) && Math.abs(l.amount - taxable) < 0.02);
+    return withItems(v, o, pl ? pl.ledger : "");
+  }
+
+  /* stock lines: [{item, qty, rate, unit}] whose amounts must add up to the taxable value */
+  function withItems(v, o, itemLedger) {
+    const items = (o.items || []).filter((i) => i && i.item && i.qty > 0).map((i) => ({ item: i.item, qty: Number(i.qty), rate: Number(i.rate) || 0, unit: i.unit || "", amount: r2(i.qty * i.rate) }));
+    if (!items.length) return v;
+    const sum = r2(items.reduce((a, i) => a + i.amount, 0)), tx = r2(o.taxable);
+    if (Math.abs(sum - tx) > 0.05) throw new Error(`Stock lines add up to ${sum.toFixed(2)} but the taxable amount is ${tx.toFixed(2)}.`);
+    if (!itemLedger) throw new Error("Type the " + (v.type === "Sales" ? "sales" : "purchase") + " ledger name when you add stock items.");
+    if (sum !== tx) items[items.length - 1].amount = r2(items[items.length - 1].amount + (tx - sum));
+    return Object.assign(v, { items, itemLedger, party: o.party });
   }
 
   /* reference or party+amount near the same date already in Tally */

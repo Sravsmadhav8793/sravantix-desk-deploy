@@ -77,6 +77,10 @@
     <div id="scanBox" class="scan" hidden><label>Scan or upload a bill<input type="file" id="scanFile" accept="image/*,application/pdf"></label><div class="hint" id="scanMsg">Reads the bill on this device. Nothing is uploaded. Check every field before posting.</div></div>
     <div id="invBox" hidden>
       <div class="pick"><label><span id="invLedLbl">Sales ledger</span><input id="invLed" autocapitalize="off"></label><ul id="sugg3" class="sugg" hidden></ul></div>
+      <details id="stkBox" class="stk"><summary>Add stock items (optional)</summary>
+        <div class="hint">Use this when the bill is for goods you track in Tally stock. The items must already exist in Tally. The taxable amount becomes the total of these lines.</div>
+        <div id="stkRows"></div><datalist id="stkList"></datalist>
+        <button type="button" class="btn" id="stkAdd" style="margin-top:8px">+ Add item</button><div class="hint" id="stkInfo"></div></details>
       <div class="row2"><label>Taxable amount ₹<input id="taxable" inputmode="decimal" placeholder="0.00"></label><label>GST %<select id="rate"><option>0</option><option>5</option><option selected>18</option><option>12</option><option>28</option><option>1</option></select></label></div>
       <label id="gstinBox">Supplier GSTIN<input id="gstin" autocapitalize="characters" maxlength="15" placeholder="29..."></label>
       <label class="chk"><input type="checkbox" id="inter"> Interstate (IGST)</label>

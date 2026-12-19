@@ -302,9 +302,21 @@
 
   function voucherXml(v, company) {
     // debit: ISDEEMEDPOSITIVE Yes, negative amount; credit: No, positive amount
-    const ledgers = v.lines.map((l) =>
-      `<ALLLEDGERENTRIES.LIST><LEDGERNAME>${esc(l.ledger)}</LEDGERNAME><ISDEEMEDPOSITIVE>${l.drCr === "dr" ? "Yes" : "No"}</ISDEEMEDPOSITIVE><AMOUNT>${l.drCr === "dr" ? "-" : ""}${money(l.amount)}</AMOUNT></ALLLEDGERENTRIES.LIST>`).join("");
-    return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="${esc(v.type)}" ACTION="Create" OBJVIEW="Accounting Voucher View"><DATE>${tdate(v.date)}</DATE><EFFECTIVEDATE>${tdate(v.date)}</EFFECTIVEDATE><VOUCHERTYPENAME>${esc(v.type)}</VOUCHERTYPENAME><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>${v.reference ? `<REFERENCE>${esc(v.reference)}</REFERENCE>` : ""}<NARRATION>${esc(v.narration)}</NARRATION>${ledgers}</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
+    const items = (v.items || []).filter((i) => i && i.item && i.qty > 0);
+    const isSales = v.type === "Sales";
+    let lines = v.lines;
+    if (items.length) {   // the sales/purchase ledger is carried by the stock lines, so its own ledger line is dropped (Tally would count it twice)
+      const at = lines.findIndex((l) => l.ledger === v.itemLedger && l.drCr === (isSales ? "cr" : "dr"));
+      if (at >= 0) lines = lines.filter((_, i) => i !== at);
+    }
+    const ledgers = lines.map((l) =>
+      `<ALLLEDGERENTRIES.LIST><LEDGERNAME>${esc(l.ledger)}</LEDGERNAME><ISDEEMEDPOSITIVE>${l.drCr === "dr" ? "Yes" : "No"}</ISDEEMEDPOSITIVE>${items.length && v.party && l.ledger === v.party ? "<ISPARTYLEDGER>Yes</ISPARTYLEDGER>" : ""}<AMOUNT>${l.drCr === "dr" ? "-" : ""}${money(l.amount)}</AMOUNT></ALLLEDGERENTRIES.LIST>`).join("");
+    const inv = items.map((i) => {
+      const amt = money(i.amount != null ? i.amount : i.qty * i.rate), u = i.unit ? " " + esc(i.unit) : "";
+      return `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${esc(i.item)}</STOCKITEMNAME><ISDEEMEDPOSITIVE>${isSales ? "No" : "Yes"}</ISDEEMEDPOSITIVE><RATE>${money(i.rate)}${i.unit ? "/" + esc(i.unit) : ""}</RATE><AMOUNT>${isSales ? "" : "-"}${amt}</AMOUNT><ACTUALQTY> ${i.qty}${u}</ACTUALQTY><BILLEDQTY> ${i.qty}${u}</BILLEDQTY><ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>${esc(v.itemLedger)}</LEDGERNAME><ISDEEMEDPOSITIVE>${isSales ? "No" : "Yes"}</ISDEEMEDPOSITIVE><AMOUNT>${isSales ? "" : "-"}${amt}</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>`;
+    }).join("");
+    const view = items.length ? "Invoice Voucher View" : "Accounting Voucher View";
+    return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="${esc(v.type)}" ACTION="Create" OBJVIEW="${view}"><DATE>${tdate(v.date)}</DATE><EFFECTIVEDATE>${tdate(v.date)}</EFFECTIVEDATE><VOUCHERTYPENAME>${esc(v.type)}</VOUCHERTYPENAME><PERSISTEDVIEW>${view}</PERSISTEDVIEW>${items.length ? `<ISINVOICE>Yes</ISINVOICE>${v.party ? `<PARTYLEDGERNAME>${esc(v.party)}</PARTYLEDGERNAME>` : ""}` : ""}${v.reference ? `<REFERENCE>${esc(v.reference)}</REFERENCE>` : ""}<NARRATION>${esc(v.narration)}</NARRATION>${ledgers}${inv}</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
   }
 
   /* ledger master: NAME and PARENT only (no GSTIN / PAN / address on purpose) */
