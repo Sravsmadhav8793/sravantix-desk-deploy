@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [release]
+    paths: ["connector/**", "mobile/server.py", "mobile/integ.py", "mobile/backup.py", "cloud/agent.py", ".github/workflows/connector.yml"]
 permissions:
   contents: write
 jobs:
@@ -21,6 +22,8 @@ jobs:
           Copy-Item connector/connector.py build/connector.py
           Copy-Item mobile/server.py build/ad_local_server.py
           Copy-Item cloud/agent.py build/ad_agent.py
+          Copy-Item mobile/integ.py build/integ.py
+          Copy-Item mobile/backup.py build/backup.py
           pyinstaller --onefile --windowed --name SravantixConnector --paths build build/connector.py
       - name: Publish release
         shell: pwsh

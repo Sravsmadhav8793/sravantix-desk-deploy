@@ -10,7 +10,7 @@ import html, json, os, queue, random, re, sys, threading, time, urllib.error, ur
 import tkinter as tk
 from tkinter import messagebox
 
-VERSION = "0.2"
+VERSION = "0.3"
 HOME = os.environ.get("AD_CONNECTOR_HOME") or os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "SravantixDesk")
 CONF = os.path.join(HOME, "connector.json")
 os.makedirs(HOME, exist_ok=True)
