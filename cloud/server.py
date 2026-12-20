@@ -182,7 +182,7 @@ def verdict(role, method, path, body):
         if path.startswith(("/api/int", "/api/call/", "/api/wa/balance")) and rank < 2: return "Only the owner or an accountant can see this."
         if path.startswith(("/api/invest", "/api/backup")) and rank < 3: return "Owner only."
         m = re.match(r"/api/store/(\w+)", path)
-        if m: return "ok" if rank >= {"mfg": 1, "invest": 3, "zs": 2}.get(m.group(1), 3) else "Not allowed for your role."
+        if m: return "ok" if rank >= {"mfg": 1, "ev": 1, "gstn": 2, "invest": 3, "zs": 2}.get(m.group(1), 3) else "Not allowed for your role."
         return "ok"
     if path == "/api/queue": return "hold" if rank == 1 else ("ok" if rank >= 2 else "Viewers cannot post entries.")
     if path in ("/api/queue/cancel", "/api/queue/retry"): return "ok" if rank >= 2 else "Only an accountant can do this."
@@ -192,7 +192,7 @@ def verdict(role, method, path, body):
     if path in ("/api/ai/chat", "/api/call/remind"): return "ok" if rank >= 2 else "Only the owner or an accountant can do this."
     if path == "/api/ai/extract": return "ok" if rank >= 1 else "Not allowed for viewers."
     m = re.fullmatch(r"/api/store/(\w+)/save", path)
-    if m: return "ok" if rank >= {"mfg": 1, "invest": 3, "zs": 2}.get(m.group(1), 3) else "Not allowed for your role."
+    if m: return "ok" if rank >= {"mfg": 1, "ev": 1, "gstn": 2, "invest": 3, "zs": 2}.get(m.group(1), 3) else "Not allowed for your role."
     if path.startswith("/api/todos/") or path in ("/api/inbox/mark", "/api/inbox/upload"): return "ok" if rank >= 1 else "Not allowed for viewers."
     return "Not allowed."
 
@@ -242,7 +242,7 @@ STATIC = {
     "/learn.js": ("mobile/learn.js", "application/javascript; charset=utf-8"),
     "/payrun.js": ("mobile/payrun.js", "application/javascript; charset=utf-8"),
     "/voice.js": ("mobile/voice.js", "application/javascript; charset=utf-8"),
-    "/fin.js": ("mobile/fin.js", "application/javascript; charset=utf-8"), "/ops.js": ("mobile/ops.js", "application/javascript; charset=utf-8"), "/ext.js": ("mobile/ext.js", "application/javascript; charset=utf-8"), "/ext2.js": ("mobile/ext2.js", "application/javascript; charset=utf-8"), "/ext3.js": ("mobile/ext3.js", "application/javascript; charset=utf-8"), "/gstdoc.js": ("mobile/gstdoc.js", "application/javascript; charset=utf-8"),
+    "/fin.js": ("mobile/fin.js", "application/javascript; charset=utf-8"), "/ops.js": ("mobile/ops.js", "application/javascript; charset=utf-8"), "/ext.js": ("mobile/ext.js", "application/javascript; charset=utf-8"), "/ext2.js": ("mobile/ext2.js", "application/javascript; charset=utf-8"), "/ext3.js": ("mobile/ext3.js", "application/javascript; charset=utf-8"), "/ext4.js": ("mobile/ext4.js", "application/javascript; charset=utf-8"), "/ext5.js": ("mobile/ext5.js", "application/javascript; charset=utf-8"), "/ext6.js": ("mobile/ext6.js", "application/javascript; charset=utf-8"), "/ev.js": ("mobile/ev.js", "application/javascript; charset=utf-8"), "/mf.js": ("mobile/mf.js", "application/javascript; charset=utf-8"), "/gstdoc.js": ("mobile/gstdoc.js", "application/javascript; charset=utf-8"),
     "/docs.js": ("mobile/docs.js", "application/javascript; charset=utf-8"), "/sw.js": ("mobile/sw.js", "application/javascript; charset=utf-8"),
     "/icon192.png": ("icons/icon192.png", "image/png"), "/icon512.png": ("icons/icon512.png", "image/png"),
     "/icon192-maskable.png": ("icons/icon192-maskable.png", "image/png"), "/icon512-maskable.png": ("icons/icon512-maskable.png", "image/png"), "/apple-touch-icon.png": ("icons/apple-touch-icon.png", "image/png"),
