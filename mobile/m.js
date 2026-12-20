@@ -78,7 +78,7 @@
     const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } });
     if (r.ok) boot(); else $("#gateMsg").textContent = r.status === 429 ? "Too many tries. Wait a minute." : "Wrong PIN.";
   };
-  const ROLE_TABS = { viewer: ["entry", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["dev", "team", "connect", "setup"], owner: [] };
+  const ROLE_TABS = { viewer: ["entry", "catalog", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["dev", "team", "connect", "setup"], owner: [] };
   function applyRole() { applyRole0(); applyAddons(); }
   function applyRole0() {
     if (!S.cloud) return;
@@ -344,7 +344,7 @@
   const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open("adm", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const idbPut = async (k, v) => { try { const db = await idbOpen(); db.transaction("kv", "readwrite").objectStore("kv").put(v, k); } catch {} };
   const idbGet = async (k) => { try { const db = await idbOpen(); return await new Promise((res) => { const q = db.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch { return null; } };
-  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items"];
+  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items", "catalog"];
   function refreshLive() { if (DATA_VIEWS.includes(D.view) && D.ledgers && D.view !== "items" && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && D.view !== "overview")) { try { rerender(true); } catch {} } }
   /* Gentle loading: Tally gets one month at a time and a short rest after each slow answer, so a big company is never asked for months of vouchers in one go. */
   const BADK = () => "adm_badweeks:" + S.company;
@@ -437,6 +437,28 @@
   }
   const greeting = (dt) => { const hr = new Date().getHours(), g = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening", co = (document.querySelector("#company") || {}).value || "", nm = String(S.user || "").split(/[ @]/)[0]; return `<div class="greet"><div><h2>${g}${nm ? ", " + h(nm.charAt(0).toUpperCase() + nm.slice(1)) : ""}</h2><p>Here is what is happening${co ? " in " + h(co) : ""} today, ${h(dt)}.</p></div></div><div class="hub" id="hub"></div>`; };
   const quickBar = () => `<div class="range quick"><button data-v-go="entry" class="on">New entry</button>${addonOn("bank") ? '<button data-v-go="bank">Bank Match</button>' : ""}<button data-v-go="daybook">Day Book</button><button data-v-go="reports">Reports</button></div>`;
+  /* sales and receipts month by month, income and profit so far, and the biggest stock items: small cards under the main Overview numbers */
+  function trendCard() {
+    const t = today(); let mo = R.monthly(D.ledgers, D.vouchers, D.fy).filter((x) => x.month <= t.slice(0, 7)); const f0 = mo.findIndex((x) => x.sales || x.receipts); if (f0 > 0) mo = mo.slice(f0);
+    if (mo.length < 2 || !mo.some((x) => x.sales || x.receipts)) return "";
+    const mx = Math.max(1, ...mo.map((x) => Math.max(x.sales, x.receipts))), W = 300, H = 120, bw = Math.min(18, (W / mo.length) / 2.6), gap = W / mo.length;
+    const bars = mo.map((x, i) => { const cx = gap * i + gap / 2, hs = (Math.max(0, x.sales) / mx) * (H - 26), hr = (Math.max(0, x.receipts) / mx) * (H - 26), nm = new Date(x.month + "-01T00:00:00Z").toLocaleDateString("en-IN", { month: "short", timeZone: "UTC" }), cur = x.month === t.slice(0, 7);
+      return `<g><rect x="${(cx - bw - 1).toFixed(1)}" y="${(H - 16 - hs).toFixed(1)}" width="${bw.toFixed(1)}" height="${hs.toFixed(1)}" rx="3" fill="#1b5fa8" opacity="${cur ? 1 : .55}"/><rect x="${(cx + 1).toFixed(1)}" y="${(H - 16 - hr).toFixed(1)}" width="${bw.toFixed(1)}" height="${hr.toFixed(1)}" rx="3" fill="#0b7a4b" opacity="${cur ? 1 : .55}"/><text x="${cx.toFixed(1)}" y="${H - 3}" text-anchor="middle" font-size="10" fill="var(--mute)"${cur ? ' font-weight="700"' : ""}>${nm}</text></g>`; }).join("");
+    const c = mo[mo.length - 1];
+    return `<div class="card trendcard" style="padding:14px 16px"><div class="ageh"><b>Sales and receipts by month</b></div><svg viewBox="0 0 ${W} ${H}" width="100%" height="${H + 10}" role="img" aria-label="Sales and receipts for each month of this year">${bars}</svg>
+      <div class="dim" style="margin:6px 0 0"><span class="lg" style="background:#1b5fa8"></span>Sales <b>${lakh(c.sales)}</b> &nbsp; <span class="lg" style="background:#0b7a4b"></span>Receipts <b>${lakh(c.receipts)}</b> <span style="opacity:.7">in ${h(new Date(c.month + "-01T00:00:00Z").toLocaleDateString("en-IN", { month: "long", timeZone: "UTC" }))}</span></div></div>`;
+  }
+  function profitCard() {
+    const p = R.profit(D.ledgers); if (!p.income && !p.expenses) return "";
+    return `<div class="card" style="padding:14px 16px"><div class="ageh"><b>Income and profit</b><small class="dim">${h(D.fy.label)}</small></div>
+      <div class="hrow"><span>Total income</span><b class="cr-c">${lakh(p.income)}</b></div><div class="hrow"><span>Total expenses</span><b class="dr-c">${lakh(p.expenses)}</b></div>
+      <div class="hrow"><span>${p.net >= 0 ? "Net profit" : "Net loss"}</span><b class="${p.net >= 0 ? "cr-c" : "dr-c"}">${lakh(p.net)}${p.income ? ` <small>${Math.abs(p.margin).toFixed(1)}% of income</small>` : ""}</b></div>
+      <div class="hint" style="margin-top:6px">From ledger balances. Closing stock is not counted.</div></div>`;
+  }
+  function topItemsCard() {
+    const rows = (D.stock || []).filter((x) => x.value > 0).sort((a, b) => b.value - a.value).slice(0, 5); if (!rows.length) return "";
+    return `<div><h3>Top items by value</h3><div class="card">${rowsHtml(rows.map((x) => ({ l: x.name, s: x.parent, r: lakh(x.value), rs: `${x.qty.toLocaleString("en-IN")} ${x.unit}` })))}</div></div>`;
+  }
   function monthCompareCard() {
     const cp = R.compare(R.monthly(D.ledgers, D.vouchers, D.fy), today()), L = [["sales", "Sales", 1], ["receipts", "Receipts", 1], ["payments", "Paid out", 0]];
     if (!L.some(([k]) => cp[k].cur || cp[k].prev)) return "";
@@ -469,7 +491,7 @@
       <div class="agebody">${donut(ag.buckets, ag.total, lakh(ag.total))}<div class="agel">${ag.buckets.map((b, i) => `<div><span class="lg" style="background:${AGC[i]}"></span>${AGN[i]}<b>${lakh(b)}</b></div>`).join("")}</div></div></div></div></div>
     <div class="ovlists"><div><h3>Who owes you most</h3><div class="card">${rowsHtml(o.topRecv.map((x) => ({ l: x.name, av: x.name, r: money(x.amt), id: x.name })))}</div>
 </div><div><h3>You owe most</h3><div class="card">${rowsHtml(o.topPay.map((x) => ({ l: x.name, av: x.name, r: money(x.amt), id: x.name })))}</div></div>
-    <div><h3>Cash and bank ledgers</h3><div class="card">${rowsHtml(o.cashLedgers.map((x) => ({ l: x.name, r: money(x.amt), rs: x.amt < 0 ? "overdraft" : "", id: x.name })))}</div></div>${monthCompareCard()}${latestCard()}</div>`;
+    <div><h3>Cash and bank ledgers</h3><div class="card">${rowsHtml(o.cashLedgers.map((x) => ({ l: x.name, r: money(x.amt), rs: x.amt < 0 ? "overdraft" : "", id: x.name })))}</div></div>${trendCard()}${profitCard()}${monthCompareCard()}${topItemsCard()}${latestCard()}</div>`;
   }
 
   function rangeOf(k) {
@@ -1031,6 +1053,7 @@
   const addonOn = (k) => { const v = S.prof.addons && S.prof.addons[k]; return v === undefined || v === null ? true : !!v; };
   function applyAddons() {
     ADDONS.forEach(([k, , , v]) => { if (!addonOn(k)) { const b = document.querySelector(`#tabs button[data-v="${v}"]`); if (b) b.hidden = true; } });
+    if (!addonOn("items")) { const b = document.querySelector('#tabs button[data-v="catalog"]'); if (b) b.hidden = true; if (D.view === "catalog") showView("overview"); }
     if (!addonOn("tds") && D.view === "contractors" || !addonOn("items") && D.view === "items" || !addonOn("bank") && D.view === "bank" || !addonOn("reminders") && D.view === "reminders") showView("overview");
   }
   async function loadProf() {
@@ -1159,7 +1182,74 @@
   });
   document.addEventListener("change", (e) => { const t = e.target; if (D.view !== "setup") return; if (t.id === "wzT") { WZ.d.addons.tds = t.checked; } else if (t.dataset.wza) { WZ.d.addons[t.dataset.wza] = t.checked; } else if (t.id === "wzL") { const m = $("#wzLm"); if (m) m.innerHTML = t.value.trim() && !S.set.has(t.value.trim()) ? '<span class="dr-c">That ledger is not in this Tally company.</span>' : ""; } else if (t.dataset.wzc) { const sm = t.parentElement.querySelector("small"), v = t.value.trim(); if (sm) { sm.textContent = !v ? "" : S.set.has(v) ? "found in Tally" : "not in Tally"; sm.className = !v || S.set.has(v) ? "" : "dr-c"; } } });
 
-  const VIEWS = { payrun: vPayrun, reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, gst: vGst, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors, rules: vRules, setup: vSetup };
+  /* ---------- catalog and sales order: pick items, review, send. The owner approves staff orders before they reach Tally ---------- */
+  const CT = { q: {}, grp: "", s: "", rev: false, party: "", date: "", due: "", rate: {}, gst: {}, note: "", msg: "", err: "" };
+  const ctHue = (s) => { let x = 0; for (const c of String(s)) x = (x * 31 + c.charCodeAt(0)) % 360; return x; };
+  const ctDefRate = (it) => (it.qty > 0 && it.value > 0 ? Math.round((it.value / it.qty) * 100) / 100 : 0);
+  const ctLines = () => (D.stock || []).filter((x) => CT.q[x.name] > 0).map((x) => ({ item: x.name, qty: CT.q[x.name], unit: x.unit, rate: CT.rate[x.name] != null && CT.rate[x.name] !== "" ? Number(CT.rate[x.name]) || 0 : ctDefRate(x), gst: CT.gst[x.name] != null && CT.gst[x.name] !== "" ? Number(CT.gst[x.name]) || 0 : 18 }));
+  function vCatalog() {
+    const all = D.stock || [], n = Object.values(CT.q).filter((v) => v > 0).length;
+    if (!all.length) return `${stamp()}<div class="dim">No stock items to order. Items come from TallyPrime, and inventory has to be switched on there.</div>`;
+    if (CT.rev) {
+      const L = ctLines(), tx = L.reduce((s, l) => s + l.qty * l.rate, 0), gs = L.reduce((s, l) => s + l.qty * l.rate * l.gst / 100, 0);
+      const debt = (D.ledgers ? D.ledgers.rows : []).filter((r) => r.kind === "debtor");
+      return `${stamp()}<h3>New order</h3><div class="dim">Check the items, then send the order. ${S.role === "staff" ? "Your owner checks it before it goes to Tally." : "It goes to TallyPrime as a Sales Order."}</div>
+      ${CT.err ? `<div class="banner bad">${h(CT.err)}</div>` : ""}<div class="card" style="padding:12px"><div class="row2"><label>Party (customer)<input id="ctparty" data-ctf="party" list="ctParties" value="${h(CT.party)}" placeholder="Start typing a party name" autocapitalize="off"></label><label>Date<input type="date" data-ctf="date" value="${h(CT.date || today())}"></label></div>
+      <datalist id="ctParties">${debt.map((r) => `<option value="${h(r.name)}">`).join("")}</datalist><label>Delivery due by (optional)<input type="date" data-ctf="due" value="${h(CT.due)}"></label></div>
+      <div class="card">${L.map((l) => `<div class="rw ctline"><div style="flex:1;min-width:0">${h(l.item)}<small>${h(l.unit || "")}</small></div><div class="ctedit"><label>Qty<input data-ctl="qty" data-n="${h(l.item)}" inputmode="decimal" value="${h(l.qty)}"></label><label>Rate ₹<input data-ctl="rate" data-n="${h(l.item)}" inputmode="decimal" value="${h(l.rate)}"></label><label>GST %<input data-ctl="gst" data-n="${h(l.item)}" inputmode="decimal" value="${h(l.gst)}"></label></div><div class="r"><b>${money(l.qty * l.rate)}</b><button class="btn" data-ct="del" data-n="${h(l.item)}" type="button" aria-label="Remove ${h(l.item)}">✕</button></div></div>`).join("")}</div>
+      <div class="card" style="padding:12px"><div class="hrow"><span>Order value</span><b>${money(tx)}</b></div><div class="hrow"><span>GST (estimate)</span><b>${money(gs)}</b></div><div class="hrow"><span>Total with GST</span><b>${money(tx + gs)}</b></div><div class="hint">Tally records the order at the value before GST. GST is worked out when you make the invoice.</div></div>
+      <label>Note for the office (optional)<input data-ctf="note" value="${h(CT.note)}" placeholder="Delivery details, who asked"></label>
+      <div class="row2" style="margin-top:10px"><button class="btn" data-ct="back" type="button">Back to items</button><button class="btn primary" data-ct="send" type="button" ${L.length ? "" : "disabled"}>Send order</button></div>`;
+    }
+    const groups = [...new Set(all.map((x) => x.parent || "Other"))].sort(), q = CT.s.toLowerCase().trim();
+    const rows = all.filter((x) => (!CT.grp || (x.parent || "Other") === CT.grp) && (!q || (x.name + " " + x.parent).toLowerCase().includes(q))).slice(0, 120);
+    const totalQ = Object.values(CT.q).reduce((s, v) => s + (v > 0 ? v : 0), 0);
+    return `${stamp()}${CT.msg ? `<div class="banner ok">${h(CT.msg)}</div>` : ""}<input id="ctq" data-ctf="s" placeholder="Search items or groups" value="${h(CT.s)}">
+      <div class="range ctgroups"><button data-ct="grp" data-g="" class="${CT.grp ? "" : "on"}">All items ${all.length}</button>${groups.map((g) => `<button data-ct="grp" data-g="${h(g)}" class="${CT.grp === g ? "on" : ""}">${h(g)}</button>`).join("")}</div>
+      <div class="ctgrid">${rows.map((x) => { const q0 = CT.q[x.name] || 0; return `<div class="ctcard${q0 ? " on" : ""}"><div class="ctpic" style="--h:${ctHue(x.parent || x.name)}"><span>${h((x.name.match(/[A-Za-z0-9]+/g) || ["?"]).slice(0, 2).map((w) => w[0]).join("").toUpperCase())}</span></div><div class="ctnm">${h(x.name)}</div><small>${x.qty.toLocaleString("en-IN")} ${h(x.unit)} in stock</small>
+        <div class="ctq">${q0 ? `<button data-ct="dec" data-n="${h(x.name)}" type="button" aria-label="Less ${h(x.name)}">−</button><b>${q0}</b>` : ""}<button data-ct="inc" data-n="${h(x.name)}" type="button" aria-label="Add ${h(x.name)}">+</button></div></div>`; }).join("") || '<div class="dim">No items match.</div>'}</div>
+      <div class="ctbar"><span>${n ? `${n} ${n === 1 ? "item" : "items"} · ${totalQ.toLocaleString("en-IN")} units` : "No items yet"}</span><button class="btn primary" data-ct="review" type="button" ${n ? "" : "disabled"}>Review order</button></div>`;
+  }
+  function paintCt(keep) {
+    if (D.view !== "catalog") return; const el = $("#v-catalog"), id = keep && document.activeElement && document.activeElement.id, pos = keep && document.activeElement && document.activeElement.selectionStart;
+    el.innerHTML = vCatalog(); if (id && $("#" + id)) { $("#" + id).focus(); try { $("#" + id).setSelectionRange(pos, pos); } catch {} }
+  }
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-ct]"); if (!b || D.view !== "catalog") return; const a = b.dataset.ct, n = b.dataset.n; CT.msg = ""; CT.err = "";
+    if (a === "inc") { const it = (D.stock || []).find((x) => x.name === n); CT.q[n] = (CT.q[n] || 0) + 1; if (it && CT.rate[n] == null) CT.rate[n] = ctDefRate(it) || ""; }
+    else if (a === "dec") { CT.q[n] = Math.max(0, (CT.q[n] || 0) - 1); }
+    else if (a === "del") { CT.q[n] = 0; if (!ctLines().length) CT.rev = false; }
+    else if (a === "grp") CT.grp = b.dataset.g || "";
+    else if (a === "review") { CT.rev = true; if (!CT.date) CT.date = today(); }
+    else if (a === "back") CT.rev = false;
+    else if (a === "send") return ctSend(b);
+    paintCt();
+  });
+  document.addEventListener("input", (e) => { const f = e.target.dataset && e.target.dataset.ctf; if (f === "s" && D.view === "catalog") { CT.s = e.target.value; paintCt(true); } });
+  document.addEventListener("change", (e) => {
+    if (D.view !== "catalog") return; const t = e.target, f = t.dataset && t.dataset.ctf, l = t.dataset && t.dataset.ctl;
+    if (f && f !== "s") { CT[f] = t.value; if (f === "party") CT.err = ""; }
+    else if (l) { const n = t.dataset.n, v = t.value.replace(/[^\d.]/g, ""); if (l === "qty") CT.q[n] = Number(v) || 0; else CT[l === "rate" ? "rate" : "gst"][n] = v; if (l === "qty" && !(CT.q[n] > 0) && !ctLines().length) CT.rev = false; paintCt(); }
+  });
+  async function ctSend(btn) {
+    const L = ctLines(), party = CT.party.trim(); CT.err = "";
+    if (!L.length) CT.err = "Pick at least one item.";
+    else if (!party) CT.err = "Choose the party this order is for.";
+    else if (D.ledgers && !D.ledgers.rows.some((r) => r.name === party)) CT.err = `"${party}" is not a ledger in Tally. Pick a party from the list, or create the customer in Tally first.`;
+    else if (L.some((l) => !(l.rate > 0))) CT.err = "Every item needs a rate.";
+    if (CT.err) return paintCt();
+    btn.disabled = true; const ref = "SO-" + (CT.date || today()).replace(/-/g, "") + "-" + String(Date.now()).slice(-4);
+    const o = { date: CT.date || today(), due: CT.due || "", party, reference: ref, narration: CT.note ? "Order: " + CT.note : "Order from Desk", items: L };
+    const meta = { type: "Sales Order", date: o.date, amount: L.reduce((s, l) => s + l.qty * l.rate, 0), party, ref, company: S.company };
+    try {
+      if (S.dry) { S.log.unshift(Object.assign({ t: new Date().toISOString(), status: "dry" }, meta)); ls.set("adm_log", S.log.slice(0, 60)); CT.msg = "Dry run done. Nothing was sent."; }
+      else { const qr = await apiJ("/api/queue", { meta, xml: C.orderXml(o, S.company) }); CT.msg = qr && qr.pending ? `Order ${ref} sent for approval. Your owner will check it.` : `Order ${ref} sent to the queue. Open Activity to see it reach Tally.`; }
+      CT.q = {}; CT.rate = {}; CT.gst = {}; CT.note = ""; CT.due = ""; CT.rev = false; CT.party = "";
+    } catch (err) { CT.err = "Not sent: " + err.message; }
+    paintCt();
+  }
+
+  const VIEWS = { payrun: vPayrun, reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, catalog: vCatalog, gst: vGst, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors, rules: vRules, setup: vSetup };
 
   /* ---------- inbox: WhatsApp payment photos, bank statements, invoices ---------- */
   const PH = { data: null, cat: "all", st: "new", urls: {}, msg: "" };
@@ -1308,7 +1398,8 @@
     if (v === "team") { try { await loadTeam(); el.innerHTML = vTeam(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "inbox") { try { PH.msg = ""; await loadInbox(); el.innerHTML = vInbox(); banner(""); wireInbox(); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "activity" || v === "todo") { try { if (v === "todo") await loadTodos(); else await refreshQueue(); el.innerHTML = VIEWS[v](); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
-    try { await loadData(false, true); if (v === "items") await loadStock(); if (v === "gst") await gstLoad(); if (v === "reminders") await waLoad(); el.innerHTML = VIEWS[v](); banner(""); }
+    try { await loadData(false, true); if (v === "items" || v === "catalog") await loadStock(); if (v === "gst") await gstLoad(); if (v === "reminders") await waLoad(); el.innerHTML = VIEWS[v](); banner("");
+      if (v === "overview" && !D.stock) loadStock().then(() => { if (D.view === "overview") rerender(); }).catch(() => {}); }
     catch (e) { el.innerHTML = ""; banner(e.message, "bad"); }
   }
   async function rerender(keepFocus) {
@@ -1748,7 +1839,7 @@
 
   /* icons on the bottom tabs */
   (function () {
-    const P = { payrun: "M3 7h18v10H3V7zM3 11h18M7 15h3", gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
+    const P = { catalog: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", payrun: "M3 7h18v10H3V7zM3 11h18M7 15h3", gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
     document.querySelectorAll("#tabs button").forEach((b) => { const d = P[b.dataset.v]; if (!d) return; b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg><span>${b.textContent}</span>`; });
   })();
 
@@ -1885,7 +1976,7 @@
 
 /* ---- Overview quick-launch hub (built from the visible navigation, so it follows roles and add-ons) ---- */
 (() => {
-  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
+  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", catalog: "Money", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
   const TONE = { Money: "t1", Insights: "t2", Setup: "t3" };
   const SV = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const FB = { dev: SV('<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>'), todo: SV('<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'), rules: SV('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'), setup: SV('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3h0a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5h0a1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8v0a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>') };

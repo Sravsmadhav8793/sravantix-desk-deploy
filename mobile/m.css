@@ -554,3 +554,11 @@ body:has(#gate:not([hidden])) header b{visibility:visible}
 @media(max-width:560px){#coPick{flex:0 1 auto;min-width:0}#coBtn{min-width:0;width:100%}#coName{min-width:0}header #logout{padding:4px 8px;flex-shrink:0}}
 
 .installbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;margin-bottom:10px;border-radius:12px;background:var(--infobg);color:var(--acc);font-size:14px}.installbar span{flex:1;min-width:180px}.installbar .btn{padding:6px 12px}
+.trendcard svg{display:block}.trendcard .lg,.agecard .lg{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
+.ctgroups{flex-wrap:wrap;margin:10px 0}.ctgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;padding-bottom:84px}
+.ctcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:4px;box-shadow:var(--sh)}.ctcard.on{border-color:var(--acc);box-shadow:0 0 0 2px var(--accsoft)}
+.ctpic{height:70px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(135deg,hsl(var(--h) 70% 48%),hsl(calc(var(--h) + 40) 70% 38%));color:#fff;font-weight:800;font-size:22px;letter-spacing:1px}
+.ctnm{font-weight:600;font-size:14px;line-height:1.25;word-break:break-word}.ctq{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:4px}
+.ctq button{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:var(--soft);color:var(--tx);font-size:20px;line-height:1;cursor:pointer}.ctq button:last-child{background:var(--acc);color:#fff;border-color:var(--acc)}.ctq b{min-width:22px;text-align:center}
+.ctbar{position:sticky;bottom:calc(8px + env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:-72px;padding:12px 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);box-shadow:var(--sh);z-index:4}
+.ctline{align-items:center;flex-wrap:wrap;gap:8px}.ctedit{display:flex;gap:6px}.ctedit label{font-size:11px;color:var(--mute);display:flex;flex-direction:column;gap:2px;width:78px}.ctedit input{padding:6px 8px;margin:0}

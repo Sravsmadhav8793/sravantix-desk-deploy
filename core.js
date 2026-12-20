@@ -321,6 +321,19 @@
     return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="${esc(v.type)}" ACTION="Create" OBJVIEW="${view}"><DATE>${tdate(v.date)}</DATE><EFFECTIVEDATE>${tdate(v.date)}</EFFECTIVEDATE><VOUCHERTYPENAME>${esc(v.type)}</VOUCHERTYPENAME><PERSISTEDVIEW>${view}</PERSISTEDVIEW>${items.length ? `<ISINVOICE>Yes</ISINVOICE>${v.party ? `<PARTYLEDGERNAME>${esc(v.party)}</PARTYLEDGERNAME>` : ""}` : ""}${v.reference ? `<REFERENCE>${esc(v.reference)}</REFERENCE>` : ""}<NARRATION>${esc(v.narration)}</NARRATION>${items.length ? inv + ledgers : ledgers}</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
   }
 
+
+  /* a Sales Order: no accounts move, it only records what the customer asked for. Needs "Maintain order processing" switched on in TallyPrime. */
+  function orderXml(o, company) {
+    const items = (o.items || []).filter((i) => i && i.item && i.qty > 0), due = o.due || o.date;
+    const total = items.reduce((s, i) => s + i.qty * i.rate, 0), ref = o.reference || "";
+    const inv = items.map((i) => {
+      const amt = money(i.qty * i.rate), u = i.unit ? " " + esc(i.unit) : "";
+      return `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${esc(i.item)}</STOCKITEMNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><RATE>${money(i.rate)}${i.unit ? "/" + esc(i.unit) : ""}</RATE><AMOUNT>${amt}</AMOUNT><ACTUALQTY> ${i.qty}${u}</ACTUALQTY><BILLEDQTY> ${i.qty}${u}</BILLEDQTY><BATCHALLOCATIONS.LIST><GODOWNNAME>Main Location</GODOWNNAME><BATCHNAME>Primary Batch</BATCHNAME><ORDERNO>${esc(ref)}</ORDERNO><ORDERDUEDATE>${tdate(due)}</ORDERDUEDATE><AMOUNT>${amt}</AMOUNT><ACTUALQTY> ${i.qty}${u}</ACTUALQTY><BILLEDQTY> ${i.qty}${u}</BILLEDQTY></BATCHALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>`;
+    }).join("");
+    const party = `<LEDGERENTRIES.LIST><LEDGERNAME>${esc(o.party)}</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><ISPARTYLEDGER>Yes</ISPARTYLEDGER><AMOUNT>-${money(total)}</AMOUNT></LEDGERENTRIES.LIST>`;
+    return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="Sales Order" ACTION="Create" OBJVIEW="Invoice Voucher View"><DATE>${tdate(o.date)}</DATE><VOUCHERTYPENAME>Sales Order</VOUCHERTYPENAME><PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW><PARTYLEDGERNAME>${esc(o.party)}</PARTYLEDGERNAME>${ref ? `<REFERENCE>${esc(ref)}</REFERENCE>` : ""}<NARRATION>${esc(o.narration || "")}</NARRATION>${inv}${party}</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
+  }
+
   /* ledger master: NAME and PARENT only (no GSTIN / PAN / address on purpose) */
   function ledgerXml(name, parent, company) {
     return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>All Masters</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><LEDGER NAME="${esc(name)}" ACTION="Create"><NAME>${esc(name)}</NAME><PARENT>${esc(parent)}</PARENT></LEDGER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
@@ -451,7 +464,7 @@
   return {
     SUSPENSE, DEFAULT_TDS_LEDGER,
     parseDate, num, parseStatement, statementFromText, statementFromMt940, decodeText, isTextStatement, extractRef, ensureRef, guessPayee, matchRule, parseCsv, toCsv, rulesFromCsv, rulesToCsv,
-    proposeRow, tdsFor, linesFor, esc, voucherXml, ledgerXml, companiesReq, ledgersReq, balancesReq, stockReq, parseStock, groupsReq, vouchersReq, parseBalances,
+    proposeRow, tdsFor, linesFor, esc, voucherXml, orderXml, ledgerXml, companiesReq, ledgersReq, balancesReq, stockReq, parseStock, groupsReq, vouchersReq, parseBalances,
     decode, parseNamed, parseVouchers, parseImportResponse, dedupe,
   };
 });
