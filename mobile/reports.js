@@ -30,10 +30,17 @@
     if (/direct expenses|indirect expenses/.test(t)) return "expense";
     return "";
   }
-  /* decide the sign convention from the data: debtors are normally Dr, creditors Cr */
+  /* decide the sign convention from the data. Income and sales ledgers are normally Cr and purchase and expense ledgers Dr
+     whatever the business does, so they decide first. Debtors and creditors are only a fallback: a builder who pays suppliers
+     in advance can have most creditors in Dr, which used to flip every balance the wrong way. */
   function detectFlip(rows) {
-    let score = 0;
-    rows.forEach((r) => { if (r.kind === "debtor") score += -r.closing; else if (r.kind === "creditor") score += r.closing; });
+    let nat = 0, party = 0;
+    rows.forEach((r) => {
+      if (r.nature === "sales" || r.nature === "income") nat += r.closing;
+      else if (r.nature === "purchase" || r.nature === "expense") nat -= r.closing;
+      if (r.kind === "debtor") party += -r.closing; else if (r.kind === "creditor") party += r.closing;
+    });
+    const score = Math.abs(nat) > 0.5 ? nat : party;
     return score < 0; // true => the file uses the opposite sign
   }
   function buildLedgers(bal, groups) {
