@@ -1290,7 +1290,8 @@
     const groups = [...new Set(all.map((x) => x.parent || "Other"))].sort(), q = CT.s.toLowerCase().trim();
     const rows = all.filter((x) => (!CT.grp || (x.parent || "Other") === CT.grp) && (!q || (x.name + " " + x.parent).toLowerCase().includes(q))).slice(0, 120);
     const totalQ = Object.values(CT.q).reduce((s, v) => s + (v > 0 ? v : 0), 0);
-    return `${stamp()}${CT.msg ? `<div class="banner ok">${h(CT.msg)}</div>` : ""}<input id="ctq" data-ctf="s" placeholder="Search items or groups" value="${h(CT.s)}">
+    return `${stamp()}${CT.msg ? `<div class="banner ok">${h(CT.msg)}</div>` : ""}${CT.err ? `<div class="banner bad">${h(CT.err)}</div>` : ""}<input id="ctq" data-ctf="s" placeholder="Search items or groups" value="${h(CT.s)}">
+      <div class="row2" style="margin:6px 0"><input id="ctbc" placeholder="Barcode: type it or use a scanner, then Enter" inputmode="text" autocomplete="off">${window.BarcodeDetector ? '<button class="btn" data-ct="scan" type="button">Scan with camera</button>' : ""}</div>
       <div class="range ctgroups"><button data-ct="grp" data-g="" class="${CT.grp ? "" : "on"}">All items ${all.length}</button>${groups.map((g) => `<button data-ct="grp" data-g="${h(g)}" class="${CT.grp === g ? "on" : ""}">${h(g)}</button>`).join("")}</div>
       <div class="ctgrid">${rows.map((x) => { const q0 = CT.q[x.name] || 0; return `<div class="ctcard${q0 ? " on" : ""}"><div class="ctpic" style="--h:${ctHue(x.parent || x.name)}"><span>${h((x.name.match(/[A-Za-z0-9]+/g) || ["?"]).slice(0, 2).map((w) => w[0]).join("").toUpperCase())}</span></div><div class="ctnm">${h(x.name)}</div><small>${x.qty.toLocaleString("en-IN")} ${h(x.unit)} in stock</small>
         <div class="ctq">${q0 ? `<button data-ct="dec" data-n="${h(x.name)}" type="button" aria-label="Less ${h(x.name)}">−</button><b>${q0}</b>` : ""}<button data-ct="inc" data-n="${h(x.name)}" type="button" aria-label="Add ${h(x.name)}">+</button></div></div>`; }).join("") || '<div class="dim">No items match.</div>'}</div>
@@ -1309,6 +1310,7 @@
     else if (a === "review") { CT.rev = true; if (!CT.date) CT.date = today(); }
     else if (a === "back") CT.rev = false;
     else if (a === "send") return ctSend(b);
+    else if (a === "scan") return ctScan();
     paintCt();
   });
   document.addEventListener("input", (e) => { const f = e.target.dataset && e.target.dataset.ctf; if (f === "s" && D.view === "catalog") { CT.s = e.target.value; paintCt(true); } });
@@ -1317,6 +1319,25 @@
     if (f && f !== "s") { CT[f] = t.value; if (f === "party") CT.err = ""; }
     else if (l) { const n = t.dataset.n, v = t.value.replace(/[^\d.]/g, ""); if (l === "qty") CT.q[n] = Number(v) || 0; else CT[l === "rate" ? "rate" : "gst"][n] = v; if (l === "qty" && !(CT.q[n] > 0) && !ctLines().length) CT.rev = false; paintCt(); }
   });
+  async function ctBarcode(code) {
+    code = String(code || "").trim(); if (!code) return;
+    CT.msg = ""; CT.err = "";
+    try { if (!FF.d) await loadField(); } catch {}
+    const name = FF.d && FF.d.barcodes ? FF.d.barcodes[code] : "", it = name && (D.stock || []).find((x) => x.name === name);
+    if (it) { CT.q[it.name] = (CT.q[it.name] || 0) + 1; if (CT.rate[it.name] == null) CT.rate[it.name] = ctDefRate(it) || ""; CT.msg = `Added ${it.name}`; }
+    else CT.err = `Barcode ${code} is not linked to an item. The owner can link it in Field force, Barcodes.`;
+    paintCt();
+  }
+  document.addEventListener("keydown", (e) => { if (e.target.id === "ctbc" && e.key === "Enter") { e.preventDefault(); const v = e.target.value; e.target.value = ""; ctBarcode(v); } });
+  async function ctScan() {
+    const box = document.createElement("div"); box.style.cssText = "position:fixed;inset:0;background:#000;z-index:99;display:flex;flex-direction:column";
+    box.innerHTML = '<video playsinline muted style="flex:1;object-fit:cover"></video><button class="btn" style="margin:12px">Close</button>'; document.body.appendChild(box);
+    const vid = box.querySelector("video"); let stream, stop = false; const done = () => { stop = true; if (stream) stream.getTracks().forEach((x) => x.stop()); box.remove(); };
+    box.querySelector("button").onclick = done;
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } }); vid.srcObject = stream; await vid.play(); const det = new window.BarcodeDetector();
+      const tick = async () => { if (stop) return; try { const r = await det.detect(vid); if (r.length) { const c = r[0].rawValue; done(); ctBarcode(c); return; } } catch {} setTimeout(tick, 300); }; tick();
+    } catch { done(); CT.err = "Could not open the camera. Allow camera access for this site, or type the barcode."; paintCt(); }
+  }
   async function ctSend(btn) {
     const L = ctLines(), party = CT.party.trim(); CT.err = "";
     if (!L.length) CT.err = "Pick at least one item.";
@@ -1329,7 +1350,7 @@
     const meta = { type: "Sales Order", date: o.date, amount: L.reduce((s, l) => s + l.qty * l.rate, 0), party, ref, company: S.company };
     try {
       if (S.dry) { S.log.unshift(Object.assign({ t: new Date().toISOString(), status: "dry" }, meta)); ls.set("adm_log", S.log.slice(0, 60)); CT.msg = "Dry run done. Nothing was sent."; }
-      else { const qr = await apiJ("/api/queue", { meta, xml: C.orderXml(o, S.company) }); try { await apiJ("/api/field/order", { party, ref, amount: meta.amount, lines: L.length }); } catch {}
+      else { const qr = await apiJ("/api/queue", { meta, xml: C.orderXml(o, S.company) }); try { await apiJ("/api/field/order", { party, ref, amount: meta.amount, lines: L.length, items: L.map((l) => ({ item: l.item, qty: l.qty, unit: l.unit })) }); } catch {}
       CT.msg = qr && qr.pending ? `Order ${ref} sent for approval. Your owner will check it.` : `Order ${ref} sent to the queue. Open Activity to see it reach Tally.`; }
       CT.q = {}; CT.rate = {}; CT.gst = {}; CT.note = ""; CT.due = ""; CT.rev = false; CT.party = "";
     } catch (err) { CT.err = "Not sent: " + err.message; }
@@ -1341,41 +1362,48 @@
   const hmNow = () => new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
   async function loadField() { FF.d = await apiJ("/api/field"); }
   async function ffPost(path, body) { try { await apiJ("/api/field/" + path, body || {}); await loadField(); FF.err = ""; } catch (e) { FF.err = e.message; } rerender(); }
-  const ffTabs = (boss) => `<div class="range">${[["day", "My Day"], ["sales", "My Sales"], ...(boss ? [["team", "Team Today"]] : []), ["del", "Deliveries"]].map(([k, n]) => `<button data-fsub="${k}" class="${FF.sub === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
+  const ffTabs = (boss) => `<div class="range">${[["day", "My Day"], ["sales", "My Sales"], ...(boss ? [["team", "Team Today"], ["routes", "Routes"], ["pack", "Packing"]] : []), ["del", "Deliveries"], ...(boss ? [["inv", "Invoices to check"], ["bar", "Barcodes"], ["set", "Field settings"]] : [])].map(([k, n]) => `<button data-fsub="${k}" class="${FF.sub === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
   function vField() {
     const f = FF.d;
     if (!f) return `${stamp()}<div class="dim">Loading…</div>`;
     const head = `${stamp()}${FF.err ? `<div class="banner bad">${h(FF.err)}</div>` : ""}${FF.msg ? `<div class="banner ok">${h(FF.msg)}</div>` : ""}${ffTabs(f.boss)}`;
-    if (FF.sub === "sales") return head + ffSales(f);
-    if (FF.sub === "team" && f.boss) return head + ffTeam(f);
-    if (FF.sub === "del") return head + ffDel(f);
+    const S2 = { sales: ffSales, team: ffTeam, del: ffDel, routes: ffRoutes, pack: ffPack, inv: ffInv, bar: ffBar, set: ffSet };
+    if (S2[FF.sub] && (f.boss || ["sales", "del"].includes(FF.sub))) return head + S2[FF.sub](f);
     return head + ffDay(f);
   }
+  const getPos = () => new Promise((res) => { if (!navigator.geolocation) return res(null); navigator.geolocation.getCurrentPosition((p) => res({ lat: p.coords.latitude, lng: p.coords.longitude }), () => res(null), { enableHighAccuracy: true, timeout: 9000, maximumAge: 30000 }); });
+  const mapsUrl = (v) => `https://www.google.com/maps?q=${v.lat},${v.lng}`;
   function ffDay(f) {
     const td = f.day, my = f.visits.filter((v) => v.who === f.me && v.day === td), open = my.find((v) => !v.out), st = (f.status[f.me] || {}).s || "";
     const ords = f.orders.filter((o) => o.who === f.me && o.day === td), ordSum = ords.reduce((s, o) => s + o.amount, 0);
     const cash = f.cash.filter((c) => c.who === f.me), withMe = cash.filter((c) => c.mode === "Cash" && !c.handed).reduce((s, c) => s + c.amount, 0), todayCol = cash.filter((c) => c.day === td).reduce((s, c) => s + c.amount, 0);
     const deb = (D.ledgers ? D.ledgers.rows : []).filter((r) => r.kind === "debtor"), q = (FF.q || "").toLowerCase().trim();
-    const visited = new Set(my.map((v) => v.party)), shops = deb.filter((r) => !visited.has(r.name) && (!q || r.name.toLowerCase().includes(q))).sort((a, b) => a.closing - b.closing);
+    const visited = new Set(my.map((v) => v.party)), dow = String(new Date().getDay()), beats = (f.routes || []).filter((r) => (r.day === "" || r.day === dow) && (!r.who || r.who === f.me)), beatSet = new Set(beats.flatMap((r) => r.shops)), beatN = [...beatSet].length, beatDone = [...beatSet].filter((n) => visited.has(n)).length;
+    const shops = deb.filter((r) => !visited.has(r.name) && (!q || r.name.toLowerCase().includes(q))).sort((a, b) => (beatSet.has(b.name) - beatSet.has(a.name)) || a.closing - b.closing);
     const due = (n) => Math.max(0, -((deb.find((r) => r.name === n) || {}).closing || 0)), lastOrd = (n) => { const o = f.orders.filter((x) => x.party === n).sort((a, b) => b.at - a.at)[0]; return o ? dmy(o.day) : ""; };
-    const cur = open ? `<div class="card ffnow"><small>You are at</small><h3 style="margin:2px 0;font-size:19px;color:var(--tx)">${h(open.party)}</h3><div class="dim">Checked in at ${h(open.in)}</div><div class="dim">Due ${money(due(open.party))}${lastOrd(open.party) ? " · Last order " + h(lastOrd(open.party)) : ""}</div>
+    const cur = open ? `<div class="card ffnow"><small>You are at</small><h3 style="margin:2px 0;font-size:19px;color:var(--tx)">${h(open.party)}</h3><div class="dim">Checked in at ${h(open.in)}${open.flag ? ` · <b class="dr-c">${open.dist} m from the saved shop location</b>` : ""}</div><div class="dim">Due ${money(due(open.party))}${lastOrd(open.party) ? " · Last order " + h(lastOrd(open.party)) : ""}</div>
       <button class="btn primary" style="width:100%;margin-top:8px" data-ff="order" data-n="${h(open.party)}" data-id="${h(open.id)}" type="button">Take order</button>
       <div class="row2" style="margin-top:8px"><button class="btn" data-ff="payform" data-n="${h(open.party)}" type="button">Collect payment</button><button class="btn" data-ff="out" data-id="${h(open.id)}" data-r="no order" type="button">No order</button></div>
       <button class="btn" style="width:100%;margin-top:8px" data-ff="out" data-id="${h(open.id)}" data-r="left" type="button">Check out</button></div>` : "";
     const payForm = FF.fm === "pay" ? `<div class="card" style="padding:12px;border:2px solid var(--acc)"><b>Collect payment · ${h(FF.fp)}</b><div class="row2"><label>Amount ₹<input id="ffamt" inputmode="decimal" value="${Math.round(due(FF.fp))}"></label><label>Mode<select id="ffmode"><option>Cash</option><option>UPI</option><option>Cheque</option><option>Bank transfer</option></select></label></div><label>Note<input id="ffnote" placeholder="Cheque no., UTR, who paid"></label><label class="chk"><input type="checkbox" id="ffpost" checked> Post a Receipt to Tally</label><label>Deposit to<select id="ffbank">${(D.ledgers ? D.ledgers.rows : []).filter((r) => r.kind === "cash").map((r) => `<option ${/cash/i.test(r.name) ? "selected" : ""}>${h(r.name)}</option>`).join("")}</select></label><div class="row2" style="margin-top:8px"><button class="btn" data-ff="paycancel" type="button">Cancel</button><button class="btn primary" data-ff="paysave" type="button">Save</button></div><div class="hint">${S.role === "staff" ? "The receipt waits for your owner's OK before it reaches Tally." : "The receipt goes to Tally through the queue."} Pick the bank ledger for UPI, cheque or transfer.</div></div>` : "";
     return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">My Day</h3><div class="dim">${h(new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }))} · ${h(f.me)}</div>
+    ${beatN ? `<div class="card" style="padding:12px"><b>${h(beats.map((r) => r.name).join(" + "))} · ${beatN} shops · ${beatDone} visited</b><div class="meter"><i style="width:${Math.round((beatDone / beatN) * 100)}%"></i></div></div>` : ""}
     <div class="kpis"><div class="kpi"><small>Shops visited</small><b>${my.length}</b></div><div class="kpi"><small>Orders today</small><b>${ords.length}</b><small>${money(ordSum)}</small></div><div class="kpi"><small>Collected today</small><b>${money(todayCol)}</b></div><div class="kpi"><small>Cash with you</small><b class="${withMe ? "dr-c" : ""}">${money(withMe)}</b></div></div>
     ${cur}${payForm}
     <div class="card" style="padding:12px"><b>What are you doing now?</b><div class="range" style="margin-top:8px">${["On the road", "Lunch", "Hotel", "At a shop"].map((s) => `<button data-ff="status" data-s="${s}" class="${st === s ? "on" : ""}">${st === s ? "✓ " : ""}${s}</button>`).join("")}</div><div class="hint">Your owner sees this on Team Today. Your location is not sent.</div></div>
     ${cash.filter((c) => c.day === td).length ? `<h3>Collected today</h3><div class="card">${cash.filter((c) => c.day === td).slice().reverse().map((c) => `<div class="rw"><div><b>${h(c.party)}</b><small>${h(c.mode)}${c.ref ? " · " + h(c.ref) : ""}${c.receipt ? " · receipt " + h(c.receipt) : " · no receipt posted"}</small></div><div class="r"><b>${money(c.amount)}</b></div></div>`).join("")}</div>` : ""}
     ${withMe ? `<div class="card" style="padding:12px"><div class="hrow"><span><b>${money(withMe)} cash with you</b><small>Hand it to the office, then tap below</small></span><button class="btn" style="width:auto" data-ff="hand" type="button">Hand over cash</button></div></div>` : ""}
     ${my.length ? `<h3>Visited today (${my.length})</h3><div class="card">${my.slice().reverse().map((v) => `<div class="rw"><div><b>${h(v.party)}</b><small>${h(v.in)}${v.out ? " to " + h(v.out) : " · in progress"}${v.result && v.result !== "left" ? " · " + h(v.result) : ""}</small></div></div>`).join("")}</div>` : ""}
-    <h3>Other shops (${shops.length})</h3><input id="ffq" placeholder="Search your shops" value="${h(FF.q || "")}"><div class="card">${shops.slice(0, 40).map((r) => `<div class="rw tap" data-ff="in" data-n="${h(r.name)}"><div><b>${h(r.name)}</b><small>Due ${money(-r.closing)}${lastOrd(r.name) ? " · last order " + h(lastOrd(r.name)) : ""}</small></div><div class="r"><button class="btn" style="width:auto;padding:6px 12px" type="button">Check in</button></div></div>`).join("") || '<div class="rw"><div class="hint">No shops found. Parties come from your Tally debtors.</div></div>'}</div>`;
+    <h3>Other shops (${shops.length})</h3><input id="ffq" placeholder="Search your shops" value="${h(FF.q || "")}"><div class="card">${shops.slice(0, 40).map((r) => `<div class="rw tap" data-ff="in" data-n="${h(r.name)}"><div><b>${h(r.name)}</b>${beatSet.has(r.name) ? ' <span class="tb info">Beat</span>' : ""}<small>Due ${money(-r.closing)}${lastOrd(r.name) ? " · last order " + h(lastOrd(r.name)) : ""}${(f.shops || {})[r.name] ? "" : " · no saved location"}</small></div><div class="r"><button class="btn" style="width:auto;padding:6px 12px" type="button">Check in</button></div></div>`).join("") || '<div class="rw"><div class="hint">No shops found. Parties come from your Tally debtors.</div></div>'}</div>`;
   }
   function ffSales(f) {
     const mine = f.orders.filter((o) => o.who === f.me || f.boss).sort((a, b) => b.at - a.at), m = today().slice(0, 7), mm = mine.filter((o) => o.day.slice(0, 7) === m);
     const by = {}; mm.forEach((o) => { by[o.party] = (by[o.party] || 0) + o.amount; }); const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">My Sales</h3><div class="dim">${f.boss ? "Orders raised by everyone." : "Orders you raised."} Staff orders wait for the owner's OK in Approvals.</div>
+    const tg = ((f.settings || {}).targets || {})[f.me] || {}, ps = (f.settings || {}).incPct || 0, ordV = mm.filter((o) => o.who === f.me).reduce((s, o) => s + o.amount, 0), colV = f.cash.filter((c) => c.who === f.me && c.day.slice(0, 7) === m).reduce((s, c) => s + c.amount, 0);
+    const bar = (n, v, T) => T ? `<div class="hb"><div class="hbt"><span>${n}</span><b>${Math.round((v / T) * 100)}%</b></div><div class="meter"><i style="width:${Math.min(100, Math.round((v / T) * 100))}%"></i></div><small>${money(v)} of ${money(T)}${v < T ? " · " + money(T - v) + " to go" : " · target met"}</small></div>` : "";
+    const inc = tg.sales && ps ? (ordV >= tg.sales ? `<div class="banner ok">Incentive earned: ${money((ordV * ps) / 100)} (${ps}% of order value)</div>` : `<div class="hint">No incentive yet · ${money(tg.sales - ordV)} more order value for ${ps}%</div>`) : "";
+    const targets = tg.sales || tg.collect ? `<div class="card" style="padding:12px"><b>My targets</b><div class="hbar">${bar("Order value", ordV, tg.sales)}${bar("Collection", colV, tg.collect)}</div>${inc}</div>` : "";
+    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">My Sales</h3>${targets}<div class="dim">${f.boss ? "Orders raised by everyone." : "Orders you raised."} Staff orders wait for the owner's OK in Approvals.</div>
     <div class="kpis"><div class="kpi"><small>Orders this month</small><b>${mm.length}</b></div><div class="kpi"><small>Order value</small><b>${money(mm.reduce((s, o) => s + o.amount, 0))}</b></div></div>
     <div class="card">${mine.slice(0, 40).map((o) => `<div class="rw"><div><b>${h(o.party)}</b><small>${h(dmy(o.day))} · ${h(o.ref)} · ${o.lines} ${o.lines === 1 ? "item" : "items"}${f.boss ? " · " + h(o.who) : ""}</small></div><div class="r"><b>${money(o.amount)}</b></div></div>`).join("") || '<div class="rw"><div class="hint">No orders yet. Check in at a shop and tap Take order.</div></div>'}</div>
     ${top.length ? `<h3>Your shops this month</h3><div class="card">${top.map(([n, a]) => `<div class="rw"><div>${h(n)}</div><div class="r"><b>${money(a)}</b></div></div>`).join("")}</div>` : ""}`;
@@ -1383,9 +1411,14 @@
   function ffTeam(f) {
     const td = f.day, people = [...new Set([...Object.keys(f.status), ...f.visits.filter((v) => v.day === td).map((v) => v.who)])];
     const vis = f.visits.filter((v) => v.day === td);
-    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">Team Today</h3><div class="dim">Who your field team has visited. Taken from check-ins. No GPS.</div>
-    <div class="kpis"><div class="kpi"><small>Total visits</small><b>${vis.length}</b></div><div class="kpi"><small>Active people</small><b>${people.length}</b></div></div>
-    ${people.map((p) => { const s = f.status[p] || {}, vv = vis.filter((v) => v.who === p), od = f.orders.filter((o) => o.who === p && o.day === td), cs = f.cash.filter((c) => c.who === p && c.day === td); return `<div class="card" style="padding:12px"><div class="hrow"><span><b>${h(p)}</b><small>${vv.length} visits · ${od.length} orders ${money(od.reduce((a, o) => a + o.amount, 0))} · collected ${money(cs.reduce((a, c) => a + c.amount, 0))}</small></span>${s.s ? `<span class="tb info">${h(s.s)} · ${h(new Date(s.at * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }))}</span>` : ""}</div>${vv.map((v) => `<div class="rw"><div>${h(v.party)}<small>${h(v.in)}${v.out ? " to " + h(v.out) : " · in progress"}${v.result && v.result !== "left" ? " · " + h(v.result) : ""}</small></div></div>`).join("")}</div>`; }).join("") || '<div class="card"><div class="rw"><div class="hint">Nobody has checked in today.</div></div></div>'}
+    const pts = vis.filter((v) => v.lat != null), cols = ["#1b5fa8", "#1a9a6c", "#e57a2e", "#8a4fb8", "#c62839"];
+    let map = "";
+    if (pts.length) { const la = pts.map((v) => v.lat), lo = pts.map((v) => v.lng), a0 = Math.min(...la), a1 = Math.max(...la), o0 = Math.min(...lo), o1 = Math.max(...lo), W = 300, H = 180, pad = 16, sx = (x) => pad + (o1 === o0 ? (W - 2 * pad) / 2 : ((x - o0) / (o1 - o0)) * (W - 2 * pad)), sy = (y) => pad + (a1 === a0 ? (H - 2 * pad) / 2 : ((a1 - y) / (a1 - a0)) * (H - 2 * pad));
+      map = `<div class="card" style="padding:12px"><b>Map: today's check-ins</b><svg viewBox="0 0 ${W} ${H}" width="100%" style="background:var(--soft);border-radius:10px;margin-top:6px">${pts.map((v) => { const c = cols[people.indexOf(v.who) % cols.length]; return `<a href="${mapsUrl(v)}" target="_blank"><circle cx="${sx(v.lng).toFixed(1)}" cy="${sy(v.lat).toFixed(1)}" r="6" fill="${c}"${v.flag ? ' stroke="#c62839" stroke-width="3"' : ""}><title>${h(v.who)}: ${h(v.party)}</title></circle></a>`; }).join("")}</svg><div class="hint">${people.map((p, i) => `<span class="lg" style="display:inline-block;width:9px;height:9px;border-radius:3px;background:${cols[i % cols.length]};margin-right:4px"></span>${h(p)}`).join(" · ")}. Ringed dots are check-ins outside the shop zone. Tap a dot to open it in Google Maps.</div></div>`; }
+    const flagged = vis.filter((v) => v.flag).length;
+    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">Team Today</h3><div class="dim">Who your field team has visited, from check-ins.</div>
+    <div class="kpis"><div class="kpi"><small>Total visits</small><b>${vis.length}</b></div><div class="kpi"><small>Active people</small><b>${people.length}</b></div><div class="kpi"><small>Out of zone</small><b class="${flagged ? "dr-c" : ""}">${flagged}</b></div></div>${map}
+    ${people.map((p) => { const s = f.status[p] || {}, vv = vis.filter((v) => v.who === p), od = f.orders.filter((o) => o.who === p && o.day === td), cs = f.cash.filter((c) => c.who === p && c.day === td); return `<div class="card" style="padding:12px"><div class="hrow"><span><b>${h(p)}</b><small>${vv.length} visits · ${od.length} orders ${money(od.reduce((a, o) => a + o.amount, 0))} · collected ${money(cs.reduce((a, c) => a + c.amount, 0))}</small></span>${s.s ? `<span class="tb info">${h(s.s)} · ${h(new Date(s.at * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }))}</span>` : ""}</div>${vv.map((v) => `<div class="rw"><div>${h(v.party)}<small>${h(v.in)}${v.out ? " to " + h(v.out) : " · in progress"}${v.result && v.result !== "left" ? " · " + h(v.result) : ""}${v.flag ? ` · <b class="dr-c">⚠ ${v.dist} m away</b>` : ""}${v.lat != null ? ` · <a href="${mapsUrl(v)}" target="_blank" rel="noopener">Map</a>` : ""}</small></div></div>`).join("")}</div>`; }).join("") || '<div class="card"><div class="rw"><div class="hint">Nobody has checked in today.</div></div></div>'}
     ${f.cash.filter((c) => !c.handed && c.mode === "Cash").length ? `<h3>Cash not handed over</h3><div class="card">${Object.entries(f.cash.filter((c) => !c.handed && c.mode === "Cash").reduce((m, c) => { m[c.who] = (m[c.who] || 0) + c.amount; return m; }, {})).map(([w, a]) => `<div class="rw"><div>${h(w)}</div><div class="r"><b class="dr-c">${money(a)}</b></div></div>`).join("")}</div>` : ""}`;
   }
   function ffDel(f) {
@@ -1395,12 +1428,55 @@
     return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">Deliveries</h3><div class="dim">Orders to send out. ${f.boss ? "Mark them out for delivery, then delivered." : "The owner updates the status."}</div>
     ${[["out", "On the trip", (o) => bt(o.id, "delivered", "Delivered", "primary") + bt(o.id, "failed", "Couldn't deliver") + bt(o.id, "", "Back to list")], ["", "Ready to go out", (o) => bt(o.id, "out", "Send out", "primary")], ["failed", "Could not deliver", (o) => bt(o.id, "out", "Try again") + bt(o.id, "", "Back to list")], ["delivered", "Delivered", () => ""]].map(([s, n, fn]) => { const g = grp(s).slice(0, s === "delivered" ? 10 : 40); return g.length ? `<h3>${n} (${grp(s).length})</h3>${g.map((o) => card(o, fn(o))).join("")}` : ""; }).join("") || '<div class="card"><div class="rw"><div class="hint">No orders yet.</div></div></div>'}`;
   }
+  function ffRoutes(f) {
+    const D7 = [["", "Every day"], ["1", "Mon"], ["2", "Tue"], ["3", "Wed"], ["4", "Thu"], ["5", "Fri"], ["6", "Sat"], ["0", "Sun"]], deb = (D.ledgers ? D.ledgers.rows : []).filter((r) => r.kind === "debtor").sort((a, b) => a.name.localeCompare(b.name));
+    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">Routes</h3><div class="dim">A route is the list of shops a person visits on a day. It shows on their My Day.</div>
+    ${(f.routes || []).map((r) => `<div class="card" style="padding:12px"><div class="hrow"><span><b>${h(r.name)}</b><small>${h((D7.find((d) => d[0] === r.day) || [0, "Every day"])[1])} · ${r.who ? h(r.who) : "anyone"} · ${r.shops.length} shops</small></span><button class="btn" style="width:auto" data-ff="rdel" data-id="${h(r.id)}" type="button">Delete</button></div><div class="hint">${r.shops.map(h).join(", ")}</div></div>`).join("") || '<div class="card"><div class="rw"><div class="hint">No routes yet.</div></div></div>'}
+    <div class="card" style="padding:12px"><b>New route</b><label>Name<input id="rtn" placeholder="e.g. Monday market beat"></label><div class="row2"><label>Day<select id="rtd">${D7.map(([k, n]) => `<option value="${k}">${n}</option>`).join("")}</select></label><label>For (name, optional)<input id="rtw" placeholder="salesman name"></label></div>
+    <div class="hint">Shops on this route</div><div class="card" style="max-height:240px;overflow:auto;padding:4px 12px">${deb.map((r) => `<label class="chk"><input type="checkbox" data-rshop="${h(r.name)}"> ${h(r.name)}</label>`).join("") || '<div class="hint">No debtor ledgers loaded.</div>'}</div><button class="btn primary" style="width:100%;margin-top:8px" data-ff="radd" type="button">Save route</button></div>`;
+  }
+  function ffPack(f) {
+    const L = f.orders.filter((o) => !o.delivery && o.items && o.items.length).sort((a, b) => a.at - b.at), tot = {};
+    L.filter((o) => !o.packed).forEach((o) => o.items.forEach((i) => { const k = i.item + "|" + i.unit; tot[k] = (tot[k] || 0) + i.qty; }));
+    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">Packing</h3><div class="dim">What to pick and pack for orders that have not gone out.</div>
+    ${Object.keys(tot).length ? `<h3>Pick list (all unpacked orders)</h3><div class="card">${Object.entries(tot).map(([k, q]) => `<div class="rw"><div>${h(k.split("|")[0])}</div><div class="r"><b>${q} ${h(k.split("|")[1])}</b></div></div>`).join("")}</div>` : ""}
+    ${L.map((o) => `<div class="clcard"><div class="cltop"><div><b>${h(o.party)}</b><small>${h(o.ref)} · ${h(dmy(o.day))} · ${h(o.who)}</small></div>${o.packed ? '<span class="tb ok">Packed</span>' : ""}</div><div class="hint">${o.items.map((i) => `${h(i.item)} × ${i.qty}${i.unit ? " " + h(i.unit) : ""}`).join("<br>")}</div><div class="cla"><button class="btn ${o.packed ? "" : "primary"}" data-ff="pack" data-id="${h(o.id)}" data-v="${o.packed ? 0 : 1}" type="button">${o.packed ? "Unpack" : "Mark packed"}</button></div></div>`).join("") || '<div class="card"><div class="rw"><div class="hint">Nothing waiting to be packed.</div></div></div>'}`;
+  }
+  function ffInv(f) {
+    const sales = R.dayBook(D.vouchers, D.fy.from, "9999-12-31").rows.filter((r) => r.type === "Sales"), done = f.orders.filter((o) => o.delivery === "delivered");
+    const has = (o) => sales.some((s) => s.party === o.party && s.date >= o.day && s.amount >= o.amount * 0.9 && s.amount <= o.amount * 1.4);
+    const miss = done.filter((o) => !has(o)), ok = done.filter(has);
+    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">Invoices to check</h3><div class="dim">Delivered orders, matched with Sales invoices in Tally (same party, same or later date, close amount, GST allowed). A match is a guess. Check the invoice itself.</div>
+    <h3>No invoice found (${miss.length})</h3>${miss.map((o) => `<div class="clcard"><div class="cltop"><div><b>${h(o.party)}</b><small>${h(o.ref)} · delivered order of ${h(dmy(o.day))} · ${h(o.who)}</small></div><b>${money(o.amount)}</b></div><div class="hint">Make the Sales invoice in Tally for this order.</div></div>`).join("") || '<div class="card"><div class="rw"><div class="hint">Every delivered order has an invoice.</div></div></div>'}
+    ${ok.length ? `<h3>Invoice found (${ok.length})</h3><div class="card">${ok.slice(0, 15).map((o) => `<div class="rw"><div><b>${h(o.party)}</b><small>${h(o.ref)} · ${h(dmy(o.day))}</small></div><div class="r">${money(o.amount)}</div></div>`).join("")}</div>` : ""}`;
+  }
+  function ffBar(f) {
+    const m = f.barcodes || {};
+    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">Barcodes</h3><div class="dim">Link a barcode to a stock item. In Catalog, scan or type the code to add that item.</div>
+    <div class="card">${Object.entries(m).map(([c, i]) => `<div class="rw"><div><b>${h(i)}</b><small>${h(c)}</small></div><div class="r"><button class="btn" style="width:auto;padding:6px 12px" data-ff="bdel" data-code="${h(c)}" type="button">Remove</button></div></div>`).join("") || '<div class="rw"><div class="hint">No barcodes linked yet.</div></div>'}</div>
+    <div class="card" style="padding:12px"><b>Link a barcode</b><label>Barcode<input id="bcc" placeholder="Type or scan with a scanner"></label><label>Item<select id="bci">${(D.stock || []).map((x) => `<option>${h(x.name)}</option>`).join("")}</select></label><button class="btn primary" style="width:100%;margin-top:8px" data-ff="badd" type="button">Link</button></div>`;
+  }
+  function ffSet(f) {
+    const s = f.settings || {}, people = [...new Set([...Object.keys(s.targets || {}), ...f.orders.map((o) => o.who), ...f.visits.map((v) => v.who)])].filter(Boolean);
+    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">Field settings</h3>
+    <div class="card" style="padding:12px"><b>Check-in</b><label class="chk"><input type="checkbox" id="sneed" ${s.needLoc ? "checked" : ""}> Location is required to check in</label><label>Shop zone radius (metres)<input id="strad" inputmode="decimal" value="${s.radius || 150}"></label><div class="hint">The first check-in at a shop saves its location. Later check-ins farther than this radius are flagged.</div></div>
+    <div class="card" style="padding:12px"><b>Targets and incentive (this month)</b><label>Incentive % of order value when the sales target is met<input id="sinc" inputmode="decimal" value="${s.incPct || 0}"></label>
+    ${people.map((w) => { const tg = (s.targets || {})[w] || {}; return `<div class="hrow"><span><b>${h(w)}</b></span></div><div class="row2"><label>Sales target ₹<input data-tg="${h(w)}" data-k="sales" inputmode="decimal" value="${tg.sales || ""}"></label><label>Collection target ₹<input data-tg="${h(w)}" data-k="collect" inputmode="decimal" value="${tg.collect || ""}"></label></div>`; }).join("")}
+    <label>Add a person (exact login name)<input id="tgnew" placeholder="e.g. Ravi Kumar"></label></div>
+    <button class="btn primary" style="width:100%" data-ff="sset" type="button">Save settings</button><div class="hint">Order approval: every staff order waits for the owner's OK in Approvals before it goes to Tally.</div>`;
+  }
   document.addEventListener("input", (e) => { if (e.target.id === "ffq" && D.view === "field") { FF.q = e.target.value; rerender(true); } });
   document.addEventListener("click", async (e) => {
     if (D.view !== "field") return; const fs = e.target.closest("[data-fsub]"); if (fs) { FF.sub = fs.dataset.fsub; FF.msg = ""; FF.err = ""; rerender(); return; }
     const b = e.target.closest("[data-ff]"); if (!b) return; const a = b.dataset.ff, n = b.dataset.n; FF.msg = "";
     if (a === "status") return ffPost("status", { s: b.dataset.s });
-    if (a === "in") return ffPost("checkin", { party: n });
+    if (a === "in") { FF.msg = "Getting your location…"; rerender(); const pos = await getPos(); FF.msg = ""; if (!pos && FF.d.settings.needLoc) { FF.err = "Location is needed to check in. Allow location for this site and try again."; rerender(); return; } await ffPost("checkin", pos ? { party: n, lat: pos.lat, lng: pos.lng } : { party: n }); if (FF.d) { const v = FF.d.visits.filter((x) => x.who === FF.d.me).slice(-1)[0]; if (v && v.flag) FF.msg = `You are ${v.dist} m from this shop's saved location. Your owner will see this.`; } rerender(); return; }
+    if (a === "pack") return ffPost("pack", { id: b.dataset.id, packed: b.dataset.v === "1" });
+    if (a === "rdel") return ffPost("route", { id: b.dataset.id, delete: true });
+    if (a === "radd") { const nm = ($("#rtn").value || "").trim(), shops = [...document.querySelectorAll("#v-field [data-rshop]:checked")].map((x) => x.dataset.rshop); if (!nm || !shops.length) { FF.err = "Give the route a name and tick at least one shop."; rerender(); return; } return ffPost("route", { name: nm, day: $("#rtd").value, who: $("#rtw").value.trim(), shops }); }
+    if (a === "bdel") return ffPost("barcode", { code: b.dataset.code, item: "" });
+    if (a === "badd") { const code = ($("#bcc").value || "").trim(), item = $("#bci").value; if (!code || !item) { FF.err = "Enter the barcode and pick the item."; rerender(); return; } return ffPost("barcode", { code, item }); }
+    if (a === "sset") { const targets = {}; document.querySelectorAll("#v-field [data-tg]").forEach((x) => { const w = x.dataset.tg, k = x.dataset.k; (targets[w] = targets[w] || { sales: 0, collect: 0 })[k] = Number(String(x.value).replace(/[^\d.]/g, "")) || 0; }); const nw = ($("#tgnew").value || "").trim(); if (nw) targets[nw] = { sales: 0, collect: 0 }; return ffPost("settings", { radius: Number($("#strad").value) || 150, needLoc: $("#sneed").checked, incPct: Number($("#sinc").value) || 0, targets }); }
     if (a === "out") return ffPost("checkout", { id: b.dataset.id, result: b.dataset.r });
     if (a === "hand") return ffPost("handover");
     if (a === "del") return ffPost("delivery", { id: b.dataset.id, state: b.dataset.st });

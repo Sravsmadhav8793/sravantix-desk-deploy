@@ -53,7 +53,12 @@ for _q in QUEUE:   # a restart mid-send leaves the outcome unknown: never re-sen
     if _q["status"] == "sending": _q["status"] = "unsure"; _q["msg"] = "The server stopped while sending. Check Tally for this entry before trying again."
 TODOS = load(TFILE, [])
 FFILE = os.path.join(DATA, "field.json")
-FIELD = load(FFILE, {"status": {}, "visits": [], "orders": [], "cash": []})
+FIELD = load(FFILE, {})
+for _k, _d in (("status", {}), ("visits", []), ("orders", []), ("cash", []), ("shops", {}), ("routes", []), ("barcodes", {}), ("settings", {"radius": 150, "needLoc": False, "incPct": 1, "targets": {}})): FIELD.setdefault(_k, _d)
+def _km(a, b, c, d):
+    import math
+    p = math.pi / 180; x = math.sin((c - a) * p / 2) ** 2 + math.cos(a * p) * math.cos(c * p) * math.sin((d - b) * p / 2) ** 2
+    return 12742000 * math.asin(math.sqrt(x))   # metres
 INSTATE = load(IFILE, {})   # relative photo path -> {status, note}
 
 TLOCK = threading.Lock()   # Tally answers one request at a time: never send two together
@@ -297,7 +302,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 with DLOCK:
                     mine = lambda r: boss or r.get("who") == who
                     return self._json_out({"me": who, "boss": boss, "day": day, "status": FIELD["status"] if boss else {who: FIELD["status"].get(who)},
-                        "visits": [v for v in FIELD["visits"][-400:] if mine(v)], "orders": [o for o in FIELD["orders"][-400:] if mine(o)], "cash": [c for c in FIELD["cash"][-400:] if mine(c)]})
+                        "visits": [v for v in FIELD["visits"][-400:] if mine(v)], "orders": [o for o in FIELD["orders"][-400:] if mine(o)], "cash": [c for c in FIELD["cash"][-400:] if mine(c)], "shops": FIELD["shops"], "routes": FIELD["routes"], "barcodes": FIELD["barcodes"], "settings": FIELD["settings"]})
             if method == "POST":
                 b = self._json_in() or {}
                 with DLOCK:
@@ -310,7 +315,17 @@ class H(http.server.BaseHTTPRequestHandler):
                         if not party: return self._send(400, b"party needed")
                         for v in FIELD["visits"]:
                             if v["who"] == who and not v.get("out"): v["out"] = hm; v["result"] = v.get("result") or "left"
-                        FIELD["visits"].append({"id": uuid.uuid4().hex[:10], "who": who, "party": party, "day": day, "in": hm, "out": "", "result": "", "note": "", "at": now})
+                        lat, lng = b.get("lat"), b.get("lng"); flag = False; dist = 0
+                        try: lat = float(lat); lng = float(lng)
+                        except Exception: lat = lng = None
+                        if FIELD["settings"].get("needLoc") and lat is None: return self._send(400, b"Location is needed to check in. Allow location for this site and try again.")
+                        if lat is not None:
+                            sh = FIELD["shops"].get(party)
+                            if not sh: FIELD["shops"][party] = {"lat": lat, "lng": lng, "by": who}
+                            else:
+                                dist = round(_km(sh["lat"], sh["lng"], lat, lng))
+                                flag = dist > float(FIELD["settings"].get("radius", 150))
+                        FIELD["visits"].append({"id": uuid.uuid4().hex[:10], "who": who, "party": party, "day": day, "in": hm, "out": "", "result": "", "note": "", "lat": lat, "lng": lng, "flag": flag, "dist": dist, "at": now})
                         FIELD["status"][who] = {"s": "At a shop", "at": now}
                     elif path == "/api/field/checkout":
                         v = next((x for x in FIELD["visits"] if x["id"] == b.get("id") and x["who"] == who), None)
@@ -319,7 +334,7 @@ class H(http.server.BaseHTTPRequestHandler):
                         if r not in ("order", "no order", "payment", "left"): return self._send(400, b"bad result")
                         v["out"] = hm; v["result"] = r; v["note"] = str(b.get("note", ""))[:200]; FIELD["status"][who] = {"s": "On the road", "at": now}
                     elif path == "/api/field/order":
-                        FIELD["orders"].append({"id": uuid.uuid4().hex[:10], "who": who, "day": day, "party": str(b.get("party", ""))[:120], "ref": str(b.get("ref", ""))[:40], "amount": float(b.get("amount") or 0), "lines": int(b.get("lines") or 0), "delivery": "", "at": now})
+                        FIELD["orders"].append({"id": uuid.uuid4().hex[:10], "who": who, "day": day, "party": str(b.get("party", ""))[:120], "ref": str(b.get("ref", ""))[:40], "amount": float(b.get("amount") or 0), "lines": int(b.get("lines") or 0), "items": [{"item": str(i.get("item", ""))[:120], "qty": float(i.get("qty") or 0), "unit": str(i.get("unit", ""))[:12]} for i in (b.get("items") or [])[:60] if isinstance(i, dict)], "packed": False, "delivery": "", "at": now})
                     elif path == "/api/field/delivery":
                         if not boss: return self._send(403, b"Only the owner or accountant can change delivery.")
                         o = next((x for x in FIELD["orders"] if x["id"] == b.get("id")), None); st = str(b.get("state", ""))
@@ -332,6 +347,31 @@ class H(http.server.BaseHTTPRequestHandler):
                     elif path == "/api/field/handover":
                         for c in FIELD["cash"]:
                             if c["who"] == who and c["mode"] == "Cash" and not c["handed"]: c["handed"] = True
+                    elif path == "/api/field/pack":
+                        if not boss: return self._send(403, b"Only the owner or accountant can change packing.")
+                        o = next((x for x in FIELD["orders"] if x["id"] == b.get("id")), None)
+                        if not o: return self._send(404, b"not found")
+                        o["packed"] = bool(b.get("packed", True))
+                    elif path == "/api/field/barcode":
+                        code = str(b.get("code", "")).strip()[:60]; item = str(b.get("item", "")).strip()[:120]
+                        if not code: return self._send(400, b"code needed")
+                        if item: FIELD["barcodes"][code] = item
+                        else: FIELD["barcodes"].pop(code, None)
+                    elif path == "/api/field/route":
+                        if not boss: return self._send(403, b"Only the owner or accountant can change routes.")
+                        if b.get("delete"): FIELD["routes"] = [r for r in FIELD["routes"] if r["id"] != b.get("id")]
+                        else:
+                            nm = str(b.get("name", "")).strip()[:60]
+                            if not nm: return self._send(400, b"name needed")
+                            r = {"id": b.get("id") or uuid.uuid4().hex[:8], "name": nm, "day": str(b.get("day", ""))[:1], "who": str(b.get("who", ""))[:60], "shops": [str(s)[:120] for s in (b.get("shops") or [])[:60]]}
+                            FIELD["routes"] = [x for x in FIELD["routes"] if x["id"] != r["id"]] + [r]
+                    elif path == "/api/field/settings":
+                        if not boss: return self._send(403, b"Only the owner or accountant can change settings.")
+                        s = FIELD["settings"]
+                        if "radius" in b: s["radius"] = max(20, min(5000, float(b["radius"] or 150)))
+                        if "needLoc" in b: s["needLoc"] = bool(b["needLoc"])
+                        if "incPct" in b: s["incPct"] = max(0, min(50, float(b["incPct"] or 0)))
+                        if isinstance(b.get("targets"), dict): s["targets"] = {str(k)[:60]: {"sales": float((v or {}).get("sales") or 0), "collect": float((v or {}).get("collect") or 0)} for k, v in list(b["targets"].items())[:60]}
                     else: return self._send(404, b"not found")
                     save(FFILE, FIELD)
                 return self._json_out({"ok": True})
