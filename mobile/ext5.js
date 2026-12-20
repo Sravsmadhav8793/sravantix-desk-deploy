@@ -22,7 +22,7 @@
   const col = (v) => (v >= 85 ? "#16a34a" : v >= 60 ? "#f59e0b" : "#dc2626");
 
   async function load() {
-    try { const r = await A.apiJ("/api/store/mfg"); MX.rev = r.rev; MX.doc = norm(r.doc); MX.err = ""; } catch (e) { MX.err = e.message; if (!MX.doc) MX.doc = blank(); }
+    try { const r = await A.apiJ("/api/store/mfg"); MX.rev = r.rev; MX.doc = norm(r.doc); MX.err = ""; } catch (e) { MX.err = /404|not found/i.test(e.message) ? "This needs the latest PC connector. Copy the new Desk files to the PC and restart the connector." : e.message; if (!MX.doc) MX.doc = blank(); }
     try { const r = await A.apiJ("/api/store/ev"); MX.ev = r.doc && r.doc.v ? r.doc : null; } catch { MX.ev = null; }
     if (!MX.date) MX.date = today();
   }
