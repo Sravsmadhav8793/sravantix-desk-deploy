@@ -153,7 +153,7 @@ def pc_online(): return time.time() - AGENT["seen"] < 45
 
 def who_path(raw, me):
     """Field-force calls carry who is asking, set here from the signed-in account (never taken from the client)."""
-    if not raw.startswith(("/api/field", "/api/crm", "/api/hr", "/api/int", "/api/ai/", "/api/call/", "/api/store/", "/api/wa/balance", "/api/invest/nav")): return raw
+    if not raw.startswith(("/api/field", "/api/crm", "/api/hr", "/api/int", "/api/backup", "/api/ai/", "/api/call/", "/api/store/", "/api/wa/balance", "/api/invest/nav")): return raw
     from urllib.parse import urlsplit, parse_qsl, urlencode
     u = urlsplit(raw); qs = [(k, v) for k, v in parse_qsl(u.query) if k not in ("_who", "_role")]
     qs += [("_who", me["name"]), ("_role", me["role"])]
@@ -180,13 +180,14 @@ def verdict(role, method, path, body):
     if method == "GET":
         if path.startswith("/api/inbox") and rank < 1: return "Not allowed for viewers."
         if path.startswith(("/api/int", "/api/call/", "/api/wa/balance")) and rank < 2: return "Only the owner or an accountant can see this."
-        if path.startswith("/api/invest") and rank < 3: return "Owner only."
+        if path.startswith(("/api/invest", "/api/backup")) and rank < 3: return "Owner only."
         m = re.match(r"/api/store/(\w+)", path)
         if m: return "ok" if rank >= {"mfg": 1, "invest": 3, "zs": 2}.get(m.group(1), 3) else "Not allowed for your role."
         return "ok"
     if path == "/api/queue": return "hold" if rank == 1 else ("ok" if rank >= 2 else "Viewers cannot post entries.")
     if path in ("/api/queue/cancel", "/api/queue/retry"): return "ok" if rank >= 2 else "Only an accountant can do this."
     if path.startswith(("/api/field/", "/api/crm/", "/api/hr/")): return "ok" if rank >= 1 else "Not allowed for viewers."
+    if path.startswith("/api/backup"): return "ok" if rank >= 3 else "Only the owner can use backups."
     if path == "/api/int/save": return "ok" if rank >= 3 else "Only the owner can change these keys."
     if path in ("/api/ai/chat", "/api/call/remind"): return "ok" if rank >= 2 else "Only the owner or an accountant can do this."
     if path == "/api/ai/extract": return "ok" if rank >= 1 else "Not allowed for viewers."
@@ -241,7 +242,7 @@ STATIC = {
     "/learn.js": ("mobile/learn.js", "application/javascript; charset=utf-8"),
     "/payrun.js": ("mobile/payrun.js", "application/javascript; charset=utf-8"),
     "/voice.js": ("mobile/voice.js", "application/javascript; charset=utf-8"),
-    "/fin.js": ("mobile/fin.js", "application/javascript; charset=utf-8"), "/ops.js": ("mobile/ops.js", "application/javascript; charset=utf-8"), "/ext.js": ("mobile/ext.js", "application/javascript; charset=utf-8"), "/ext2.js": ("mobile/ext2.js", "application/javascript; charset=utf-8"), "/gstdoc.js": ("mobile/gstdoc.js", "application/javascript; charset=utf-8"),
+    "/fin.js": ("mobile/fin.js", "application/javascript; charset=utf-8"), "/ops.js": ("mobile/ops.js", "application/javascript; charset=utf-8"), "/ext.js": ("mobile/ext.js", "application/javascript; charset=utf-8"), "/ext2.js": ("mobile/ext2.js", "application/javascript; charset=utf-8"), "/ext3.js": ("mobile/ext3.js", "application/javascript; charset=utf-8"), "/gstdoc.js": ("mobile/gstdoc.js", "application/javascript; charset=utf-8"),
     "/docs.js": ("mobile/docs.js", "application/javascript; charset=utf-8"), "/sw.js": ("mobile/sw.js", "application/javascript; charset=utf-8"),
     "/icon192.png": ("icons/icon192.png", "image/png"), "/icon512.png": ("icons/icon512.png", "image/png"),
     "/icon192-maskable.png": ("icons/icon192-maskable.png", "image/png"), "/icon512-maskable.png": ("icons/icon512-maskable.png", "image/png"), "/apple-touch-icon.png": ("icons/apple-touch-icon.png", "image/png"),

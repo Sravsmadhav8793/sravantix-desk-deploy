@@ -38,13 +38,33 @@
     return withItems(v, o, pl ? pl.ledger : "");
   }
 
+  /* Credit Note (sales return, reverses a sale) and Debit Note (purchase return, reverses a purchase). Same ledgers as the original bill, opposite side.
+     o = { kind: "credit"|"debit", date, party, taxable, rate, inter, noteNo, against, ledger, narration, items } */
+  function noteVoucher(o, cfgIn) {
+    const cfg = Object.assign({ igstLedger: "IGST" }, DEFAULTS, cfgIn || {}), credit = o.kind === "credit";
+    const taxable = r2(o.taxable), g = gstSplit(taxable, o.rate || 0, !!o.inter), total = r2(taxable + g.tax);
+    if (!(taxable > 0)) throw new Error("Enter the amount of the note.");
+    const led = o.ledger || (credit ? cfg.salesLedger : cfg.localLedger);
+    const lines = credit
+      ? [{ ledger: o.party, drCr: "cr", amount: total }, { ledger: led, drCr: "dr", amount: taxable }]
+      : [{ ledger: o.party, drCr: "dr", amount: total }, { ledger: led, drCr: "cr", amount: taxable }];
+    const tl = credit ? { c: cfg.outCgst, s: cfg.outSgst, i: cfg.outIgst } : { c: cfg.cgstLedger, s: cfg.sgstLedger, i: cfg.igstLedger };
+    const side = credit ? "dr" : "cr";
+    if (g.cgst) lines.push({ ledger: tl.c, drCr: side, amount: g.cgst });
+    if (g.sgst) lines.push({ ledger: tl.s, drCr: side, amount: g.sgst });
+    if (g.igst) lines.push({ ledger: tl.i, drCr: side, amount: g.igst });
+    const type = credit ? "Credit Note" : "Debit Note";
+    const v = { type, date: o.date, reference: o.noteNo || "", narration: (o.narration || `${type} ${o.noteNo || ""}${o.against ? " against invoice " + o.against : ""} ${credit ? "from" : "to"} ${o.party}`).trim().slice(0, 240), lines, total };
+    return withItems(v, { items: o.items, taxable }, led);
+  }
+
   /* stock lines: [{item, qty, rate, unit}] whose amounts must add up to the taxable value */
   function withItems(v, o, itemLedger) {
     const items = (o.items || []).filter((i) => i && i.item && i.qty > 0).map((i) => ({ item: i.item, qty: Number(i.qty), rate: Number(i.rate) || 0, unit: i.unit || "", amount: r2(i.qty * i.rate) }));
     if (!items.length) return v;
     const sum = r2(items.reduce((a, i) => a + i.amount, 0)), tx = r2(o.taxable);
     if (Math.abs(sum - tx) > 0.05) throw new Error(`Stock lines add up to ${sum.toFixed(2)} but the taxable amount is ${tx.toFixed(2)}.`);
-    if (!itemLedger) throw new Error("Type the " + (v.type === "Sales" ? "sales" : "purchase") + " ledger name when you add stock items.");
+    if (!itemLedger) throw new Error("Type the " + (/Sales|Credit/.test(v.type) ? "sales" : "purchase") + " ledger name when you add stock items.");
     if (sum !== tx) items[items.length - 1].amount = r2(items[items.length - 1].amount + (tx - sum));
     return Object.assign(v, { items, itemLedger, party: o.party });
   }
@@ -60,5 +80,5 @@
     if (near) return { level: "warn", note: `${near.type} #${near.number} on ${near.date} has ${party} for the same amount` };
     return null;
   }
-  return { DEFAULTS, gstSplit, isIntra, salesVoucher, purchaseVoucher, invoiceDup };
+  return { DEFAULTS, gstSplit, isIntra, salesVoucher, purchaseVoucher, noteVoucher, invoiceDup };
 });

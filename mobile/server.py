@@ -53,7 +53,7 @@ for _q in QUEUE:   # a restart mid-send leaves the outcome unknown: never re-sen
     if _q["status"] == "sending": _q["status"] = "unsure"; _q["msg"] = "The server stopped while sending. Check Tally for this entry before trying again."
 TODOS = load(TFILE, [])
 sys.path.insert(0, HERE)
-import integ as _integ
+import integ as _integ, backup as _backup
 
 FFILE = os.path.join(DATA, "field.json")
 FIELD = load(FFILE, {})
@@ -90,6 +90,7 @@ def tally_post(body, timeout=150):
     return data, st
 
 INTEG = _integ.Integ(DATA, tally_post)
+BACKUP = _backup.Backup(DATA, tally_post)
 
 def read_result(raw):
     t = raw.decode("utf-16le", "replace") if raw[:2] in (b"\xff\xfe",) or (len(raw) > 1 and raw[1] == 0 and raw[0] != 0) else raw.decode("utf-8", "replace")
@@ -201,6 +202,7 @@ STATIC = {  # url path -> (file, type)
     "/ops.js": (os.path.join(HERE, "ops.js"), "application/javascript; charset=utf-8"),
     "/ext.js": (os.path.join(HERE, "ext.js"), "application/javascript; charset=utf-8"),
     "/ext2.js": (os.path.join(HERE, "ext2.js"), "application/javascript; charset=utf-8"),
+    "/ext3.js": (os.path.join(HERE, "ext3.js"), "application/javascript; charset=utf-8"),
     "/gstdoc.js": (os.path.join(HERE, "gstdoc.js"), "application/javascript; charset=utf-8"),
     "/docs.js": (os.path.join(HERE, "docs.js"), "application/javascript; charset=utf-8"),
     "/sw.js": (os.path.join(HERE, "sw.js"), "application/javascript; charset=utf-8"),
@@ -285,6 +287,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def _api(self, path, method):
         if path.startswith(("/api/int", "/api/ai/", "/api/call/", "/api/store/", "/api/wa/balance", "/api/invest/nav")):
             return INTEG.handle(self, path, method)
+        if path.startswith("/api/backup"):
+            return BACKUP.handle(self, path, method)
         if path == "/api/queue" and method == "GET":
             with DLOCK: return self._json_out([{k: v for k, v in q.items() if k != "xml"} for q in QUEUE[-60:]][::-1])
         if path == "/api/queue" and method == "POST":
@@ -631,6 +635,7 @@ class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 if __name__ == "__main__":
     threading.Thread(target=worker, daemon=True).start()
+    BACKUP.start()
     if any(q["status"] == "waiting" for q in QUEUE): WAKE.set()
     srv = S((os.environ.get("AD_BIND", "0.0.0.0"), PORT), H)
     print("\nSravantix Desk Mobile is running.")

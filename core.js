@@ -300,10 +300,23 @@
   const tdate = (iso_) => iso_.replace(/-/g, "");
   const money = (n) => (Math.round(n * 100) / 100).toFixed(2);
 
+  /* Bill To (buyer) and Ship To (consignee) names and addresses on an invoice. Only written when typed, and only on stock invoices (Tally ignores them on plain accounting vouchers). */
+  function partyBlocks(v) {
+    const addr = (tagName, a) => { const ls_ = String(a || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 4); return ls_.length ? `<${tagName}.LIST TYPE="String">${ls_.map((x) => `<${tagName}>${esc(x)}</${tagName}>`).join("")}</${tagName}.LIST>` : ""; };
+    const b = v.billTo || {}, c = v.shipTo || {}; let o = "";
+    if (b.name) o += `<BASICBUYERNAME>${esc(b.name)}</BASICBUYERNAME>`;
+    o += addr("BUYERADDRESS", b.addr);
+    if (c.name) o += `<CONSIGNEENAME>${esc(c.name)}</CONSIGNEENAME>`;
+    o += addr("CONSIGNEEADDRESS", c.addr);
+    if (c.gstin) o += `<CONSIGNEEGSTIN>${esc(c.gstin)}</CONSIGNEEGSTIN>`;
+    return o;
+  }
+
   function voucherXml(v, company) {
     // debit: ISDEEMEDPOSITIVE Yes, negative amount; credit: No, positive amount
     const items = (v.items || []).filter((i) => i && i.item && i.qty > 0);
-    const isSales = v.type === "Sales";
+    /* goods go out of the godown on a Sales invoice and on a Debit Note (purchase return); they come in on a Purchase and on a Credit Note (sales return) */
+    const isSales = v.type === "Sales" || v.type === "Debit Note";
     let lines = v.lines;
     if (items.length) {   // the sales/purchase ledger is carried by the stock lines, so its own ledger line is dropped (Tally would count it twice)
       const at = lines.findIndex((l) => l.ledger === v.itemLedger && l.drCr === (isSales ? "cr" : "dr"));
@@ -318,7 +331,7 @@
       return `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${esc(i.item)}</STOCKITEMNAME><ISDEEMEDPOSITIVE>${isSales ? "No" : "Yes"}</ISDEEMEDPOSITIVE><RATE>${money(i.rate)}${i.unit ? "/" + esc(i.unit) : ""}</RATE><AMOUNT>${isSales ? "" : "-"}${amt}</AMOUNT><ACTUALQTY> ${i.qty}${u}</ACTUALQTY><BILLEDQTY> ${i.qty}${u}</BILLEDQTY><ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>${esc(v.itemLedger)}</LEDGERNAME><ISDEEMEDPOSITIVE>${isSales ? "No" : "Yes"}</ISDEEMEDPOSITIVE><AMOUNT>${isSales ? "" : "-"}${amt}</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>`;
     }).join("");
     const view = items.length ? "Invoice Voucher View" : "Accounting Voucher View";
-    return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="${esc(v.type)}" ACTION="Create" OBJVIEW="${view}"><DATE>${tdate(v.date)}</DATE><EFFECTIVEDATE>${tdate(v.date)}</EFFECTIVEDATE><VOUCHERTYPENAME>${esc(v.type)}</VOUCHERTYPENAME><PERSISTEDVIEW>${view}</PERSISTEDVIEW>${items.length ? `<ISINVOICE>Yes</ISINVOICE>${v.party ? `<PARTYLEDGERNAME>${esc(v.party)}</PARTYLEDGERNAME>` : ""}` : ""}${v.reference ? `<REFERENCE>${esc(v.reference)}</REFERENCE>` : ""}<NARRATION>${esc(v.narration)}</NARRATION>${items.length ? inv + ledgers : ledgers}</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
+    return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="${esc(v.type)}" ACTION="Create" OBJVIEW="${view}"><DATE>${tdate(v.date)}</DATE><EFFECTIVEDATE>${tdate(v.date)}</EFFECTIVEDATE><VOUCHERTYPENAME>${esc(v.type)}</VOUCHERTYPENAME><PERSISTEDVIEW>${view}</PERSISTEDVIEW>${items.length ? `<ISINVOICE>Yes</ISINVOICE>${v.party ? `<PARTYLEDGERNAME>${esc(v.party)}</PARTYLEDGERNAME>` : ""}${partyBlocks(v)}` : ""}${v.reference ? `<REFERENCE>${esc(v.reference)}</REFERENCE>` : ""}<NARRATION>${esc(v.narration)}</NARRATION>${items.length ? inv + ledgers : ledgers}</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
   }
 
 
@@ -332,6 +345,27 @@
     }).join("");
     const party = `<LEDGERENTRIES.LIST><LEDGERNAME>${esc(o.party)}</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><ISPARTYLEDGER>Yes</ISPARTYLEDGER><AMOUNT>-${money(total)}</AMOUNT></LEDGERENTRIES.LIST>`;
     return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="Sales Order" ACTION="Create" OBJVIEW="Invoice Voucher View"><DATE>${tdate(o.date)}</DATE><VOUCHERTYPENAME>Sales Order</VOUCHERTYPENAME><PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW><PARTYLEDGERNAME>${esc(o.party)}</PARTYLEDGERNAME>${ref ? `<REFERENCE>${esc(ref)}</REFERENCE>` : ""}<NARRATION>${esc(o.narration || "")}</NARRATION>${inv}${party}</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
+  }
+
+  /* Stock Journal: stock used (out) and stock made (in), no ledgers. Quantities only, TallyPrime values them itself on its costing method. */
+  function stockJournalXml(o, company) {
+    const lines = (arr, inward) => (arr || []).filter((i) => i && i.item && i.qty > 0).map((i) => {
+      const amt = money((i.rate || 0) * i.qty), u = i.unit ? " " + esc(i.unit) : "", sgn = inward ? "" : "-", dp = inward ? "No" : "Yes", T = inward ? "INVENTORYENTRIESIN.LIST" : "INVENTORYENTRIESOUT.LIST";
+      return `<${T}><STOCKITEMNAME>${esc(i.item)}</STOCKITEMNAME><ISDEEMEDPOSITIVE>${dp}</ISDEEMEDPOSITIVE>${i.rate ? `<RATE>${money(i.rate)}${i.unit ? "/" + esc(i.unit) : ""}</RATE>` : ""}<AMOUNT>${sgn}${amt}</AMOUNT><ACTUALQTY> ${i.qty}${u}</ACTUALQTY><BILLEDQTY> ${i.qty}${u}</BILLEDQTY><BATCHALLOCATIONS.LIST><GODOWNNAME>${esc(i.godown || "Main Location")}</GODOWNNAME><BATCHNAME>Primary Batch</BATCHNAME><AMOUNT>${sgn}${amt}</AMOUNT><ACTUALQTY> ${i.qty}${u}</ACTUALQTY><BILLEDQTY> ${i.qty}${u}</BILLEDQTY></BATCHALLOCATIONS.LIST></${T}>`;
+    }).join("");
+    return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="Stock Journal" ACTION="Create" OBJVIEW="Consumption Voucher View"><DATE>${tdate(o.date)}</DATE><VOUCHERTYPENAME>Stock Journal</VOUCHERTYPENAME><PERSISTEDVIEW>Consumption Voucher View</PERSISTEDVIEW>${o.reference ? `<REFERENCE>${esc(o.reference)}</REFERENCE>` : ""}<NARRATION>${esc(o.narration || "")}</NARRATION>${lines(o.out, false)}${lines(o.in, true)}</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
+  }
+
+  /* Delivery Note (challan): goods going out with no invoice yet. Needs delivery notes switched on in TallyPrime. */
+  function deliveryNoteXml(o, company) {
+    const items = (o.items || []).filter((i) => i && i.item && i.qty > 0), ref = o.reference || "";
+    const total = items.reduce((s, i) => s + i.qty * (i.rate || 0), 0);
+    const inv = items.map((i) => {
+      const amt = money(i.qty * (i.rate || 0)), u = i.unit ? " " + esc(i.unit) : "";
+      return `<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>${esc(i.item)}</STOCKITEMNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>${i.rate ? `<RATE>${money(i.rate)}${i.unit ? "/" + esc(i.unit) : ""}</RATE>` : ""}<AMOUNT>${amt}</AMOUNT><ACTUALQTY> ${i.qty}${u}</ACTUALQTY><BILLEDQTY> ${i.qty}${u}</BILLEDQTY><BATCHALLOCATIONS.LIST><GODOWNNAME>Main Location</GODOWNNAME><BATCHNAME>Primary Batch</BATCHNAME><AMOUNT>${amt}</AMOUNT><ACTUALQTY> ${i.qty}${u}</ACTUALQTY><BILLEDQTY> ${i.qty}${u}</BILLEDQTY></BATCHALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>`;
+    }).join("");
+    const party = `<LEDGERENTRIES.LIST><LEDGERNAME>${esc(o.party)}</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><ISPARTYLEDGER>Yes</ISPARTYLEDGER><AMOUNT>-${money(total)}</AMOUNT></LEDGERENTRIES.LIST>`;
+    return `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME><STATICVARIABLES><SVCURRENTCOMPANY>${esc(company)}</SVCURRENTCOMPANY></STATICVARIABLES></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="Delivery Note" ACTION="Create" OBJVIEW="Invoice Voucher View"><DATE>${tdate(o.date)}</DATE><VOUCHERTYPENAME>Delivery Note</VOUCHERTYPENAME><PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW><PARTYLEDGERNAME>${esc(o.party)}</PARTYLEDGERNAME>${ref ? `<REFERENCE>${esc(ref)}</REFERENCE>` : ""}${o.vehicle ? `<BASICSHIPPEDBY>${esc(o.vehicle)}</BASICSHIPPEDBY>` : ""}<NARRATION>${esc(o.narration || "")}</NARRATION>${inv}${party}</VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
   }
 
   /* ledger master: NAME and PARENT only (no GSTIN / PAN / address on purpose) */
@@ -464,7 +498,7 @@
   return {
     SUSPENSE, DEFAULT_TDS_LEDGER,
     parseDate, num, parseStatement, statementFromText, statementFromMt940, decodeText, isTextStatement, extractRef, ensureRef, guessPayee, matchRule, parseCsv, toCsv, rulesFromCsv, rulesToCsv,
-    proposeRow, tdsFor, linesFor, esc, voucherXml, orderXml, ledgerXml, companiesReq, ledgersReq, balancesReq, stockReq, parseStock, groupsReq, vouchersReq, parseBalances,
+    proposeRow, tdsFor, linesFor, esc, voucherXml, orderXml, stockJournalXml, deliveryNoteXml, ledgerXml, companiesReq, ledgersReq, balancesReq, stockReq, parseStock, groupsReq, vouchersReq, parseBalances,
     decode, parseNamed, parseVouchers, parseImportResponse, dedupe,
   };
 });

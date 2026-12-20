@@ -79,7 +79,7 @@
     const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } });
     if (r.ok) boot(); else $("#gateMsg").textContent = r.status === 429 ? "Too many tries. Wait a minute." : "Wrong PIN.";
   };
-  const ROLE_TABS = { viewer: ["entry", "catalog", "collect", "field", "crm", "hr", "lmatch", "guard", "ai", "cap", "einv", "mfg", "dapp", "invest", "integ", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["lmatch", "guard", "ai", "einv", "dapp", "invest", "integ", "dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["invest", "integ", "dev", "team", "connect", "setup"], owner: [] };
+  const ROLE_TABS = { viewer: ["entry", "mvch", "catalog", "collect", "field", "crm", "hr", "lmatch", "guard", "ai", "cap", "einv", "mfg", "dapp", "invest", "integ", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["lmatch", "guard", "ai", "einv", "dapp", "invest", "integ", "dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["invest", "integ", "dev", "team", "connect", "setup"], owner: [] };
   function applyRole() { applyRole0(); applyAddons(); }
   function applyRole0() {
     if (!S.cloud) return;
@@ -150,7 +150,7 @@
     document.querySelectorAll("#types button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
     const inv = t === "Sales" || t === "Purchase";
     $("#bankBox").hidden = t === "Journal" || inv; $("#otherBox").hidden = t !== "Journal"; $("#tdsBox").hidden = t !== "Payment";
-    $("#invBox").hidden = !inv; $("#amtBox").hidden = inv; $("#gstinBox").hidden = t !== "Purchase"; $("#ptdsBox").hidden = t !== "Purchase"; $("#scanBox").hidden = t !== "Purchase"; if (t !== "Sales") $("#invShare").hidden = true;
+    $("#invBox").hidden = !inv; $("#amtBox").hidden = inv; $("#gstinBox").hidden = t !== "Purchase"; $("#ptdsBox").hidden = t !== "Purchase"; $("#scanBox").hidden = t !== "Purchase"; if (t !== "Sales") $("#invShare").hidden = true; $("#shipBox").hidden = t !== "Sales";
     $("#invLedLbl").textContent = t === "Sales" ? "Sales ledger" : "Purchase ledger (blank = automatic)";
     $("#invLed").placeholder = t === "Sales" ? S.cfg.salesLedger : "Local / Interstate Purchase";
     $("#invLed").value = t === "Sales" ? S.cfg.salesLedger : "";
@@ -223,7 +223,11 @@
       if (t === "Purchase") { const g = $("#gstin").value.trim().toUpperCase(); if (g && !/^\d{2}[A-Z0-9]{13}$/.test(g)) throw new Error("GSTIN should be 15 characters."); if (g) { o.gstin = g; o.inter = !window.Entries.isIntra(g) ? true : $("#inter").checked; } o.tdsRate = parseFloat($("#ptds").value) || 0; }
       const v = t === "Sales" ? window.Entries.salesVoucher(o, S.cfg) : window.Entries.purchaseVoucher(o, S.cfg);
       let invMeta = null;
-      if (t === "Sales") { const g = window.Entries.gstSplit(taxable, rate, !!o.inter), base = Math.round((taxable + g.tax) * 100) / 100; invMeta = { no: inv, date, party, taxable, rate, inter: !!o.inter, cgst: g.cgst, sgst: g.sgst, igst: g.igst, total: v.total, round: Math.round((v.total - base) * 100) / 100 }; }
+      if (t === "Sales") {
+        const gv = (id) => (($("#" + id) || {}).value || "").trim(), sg = gv("st_g").toUpperCase();
+        if (sg && !/^\d{2}[A-Z0-9]{13}$/.test(sg)) throw new Error("Ship To GSTIN should be 15 characters.");
+        if (gv("bt_n") || gv("bt_a")) v.billTo = { name: gv("bt_n") || party, addr: gv("bt_a") };
+        if (gv("st_n") || gv("st_a") || sg) v.shipTo = { name: gv("st_n") || party, addr: gv("st_a"), gstin: sg }; const g = window.Entries.gstSplit(taxable, rate, !!o.inter), base = Math.round((taxable + g.tax) * 100) / 100; invMeta = { shipTo: v.shipTo || null, billTo: v.billTo || null, no: inv, date, party, taxable, rate, inter: !!o.inter, cgst: g.cgst, sgst: g.sgst, igst: g.igst, total: v.total, round: Math.round((v.total - base) * 100) / 100 }; }
       return { vouchers: [v], party, ref: v.reference, amt: v.total, bank: "", invoice: true, invMeta };
     }
     let lines;
@@ -345,7 +349,7 @@
   const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open("adm", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const idbPut = async (k, v) => { try { const db = await idbOpen(); db.transaction("kv", "readwrite").objectStore("kv").put(v, k); } catch {} };
   const idbGet = async (k) => { try { const db = await idbOpen(); return await new Promise((res) => { const q = db.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch { return null; } };
-  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items", "catalog", "collect", "field", "fin", "lmatch", "guard", "crm", "hr", "ai", "einv", "cap", "integ"];
+  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items", "catalog", "collect", "field", "fin", "lmatch", "guard", "crm", "hr", "ai", "einv", "cap", "integ", "mvch"];
   function refreshLive() { if (DATA_VIEWS.includes(D.view) && D.ledgers && D.view !== "items" && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && D.view !== "overview")) { try { rerender(true); } catch {} } }
   /* Gentle loading: Tally gets one month at a time and a short rest after each slow answer, so a big company is never asked for months of vouchers in one go. */
   const BADK = () => "adm_badweeks:" + S.company;
@@ -478,22 +482,64 @@
     const sideBtns = `<div class="seg2"><button data-rage="recv" class="${side === "recv" ? "on" : ""}">Owed to you</button><button data-rage="pay" class="${side === "pay" ? "on" : ""}">You owe</button></div>`;
     const AGN = ["0–30 days", "31–60 days", "61–90 days", "90+ days"];
     calNotify();
-    return `${stamp()}${setupBanner()}${greeting(dt)}${proveCard()}${askCard()}${calCard()}${attention(t)}<div class="ovgrid"><div class="ovl">
-    <div class="hero"><div class="hd">${h(dt)}</div><small>Owed to you</small><div class="big-n tapn" data-prove="owed" role="button" tabindex="0" title="Show the ledgers behind this">${money(o.owed)}</div>
+    const OV = ovLay(), vis = (id) => !OV.hide.includes(id);
+    const P = {
+      hero: () => `<div class="ovl"><div class="hero"><div class="hd">${h(dt)}</div><small>Owed to you</small><div class="big-n tapn" data-prove="owed" role="button" tabindex="0" title="Show the ledgers behind this">${money(o.owed)}</div>
       <div class="dim" style="margin:0 0 10px">${o.nRecv} ${o.nRecv === 1 ? "party owes" : "parties owe"} you. That is ${lakh(diff)} ${diff >= 0 ? "more" : "less"} than you owe.</div>
-      ${rowP("You owe", money(o.owe), "dr-c", "owe")}${rowP("Cash and bank", money(o.cash) + (o.cash < 0 ? " (overdrawn)" : ""), o.cash < 0 ? "dr-c" : "", "cash")}${row("Sales today", money(salesToday), "cr-c")}${row("Receipts today", money(o.recToday), "cr-c")}${row("Paid today", money(o.payToday))}</div></div><div class="ovr">
-    <div class="tiles">
+      ${rowP("You owe", money(o.owe), "dr-c", "owe")}${rowP("Cash and bank", money(o.cash) + (o.cash < 0 ? " (overdrawn)" : ""), o.cash < 0 ? "dr-c" : "", "cash")}${row("Sales today", money(salesToday), "cr-c")}${row("Receipts today", money(o.recToday), "cr-c")}${row("Paid today", money(o.payToday))}</div></div>`,
+      tiles: () => `<div class="tiles">
       ${tile("up", "blue", "Sales this month", lakh(cur.sales || 0), "", spark(sv.length > 1 ? sv : [0, cur.sales || 0], "#1b5fa8"), "salesMonth")}
       ${tile("down", "green", "Receipts this month", lakh(o.recMonth), "", spark(rv.length > 1 ? rv : [0, o.recMonth], "#0b7a4b"), "recMonth")}
       ${tile("wallet", "red", "Paid this month", lakh(o.payMonth), "", spark(pv.length > 1 ? pv : [0, o.payMonth], "#c62839"), "payMonth")}
       ${tile("bank", "amber", "Cash and bank", lakh(o.cash), o.cashLedgers.length + " ledgers")}
-    </div>
-    <div class="card agecard" style="padding:14px 16px"><div class="ageh"><b>Ageing of bills</b>${sideBtns}</div>
-      <div class="agebody">${donut(ag.buckets, ag.total, lakh(ag.total))}<div class="agel">${ag.buckets.map((b, i) => `<div><span class="lg" style="background:${AGC[i]}"></span>${AGN[i]}<b>${lakh(b)}</b></div>`).join("")}</div></div></div></div></div>
-    <div class="ovlists"><div><h3>Who owes you most</h3><div class="card">${rowsHtml(o.topRecv.map((x) => ({ l: x.name, av: x.name, r: money(x.amt), id: x.name })))}</div>
-</div><div><h3>You owe most</h3><div class="card">${rowsHtml(o.topPay.map((x) => ({ l: x.name, av: x.name, r: money(x.amt), id: x.name })))}</div></div>
-    <div><h3>Cash and bank ledgers</h3><div class="card">${rowsHtml(o.cashLedgers.map((x) => ({ l: x.name, r: money(x.amt), rs: x.amt < 0 ? "overdraft" : "", id: x.name })))}</div></div>${trendCard()}${collectionsCard()}${typeMixCard()}${profitCard()}${monthCompareCard()}${topCustCard()}${topItemsCard()}${weekdayCard()}${latestCard()}</div>`;
+    </div>`,
+      age: () => `<div class="card agecard" style="padding:14px 16px"><div class="ageh"><b>Ageing of bills</b>${sideBtns}</div>
+      <div class="agebody">${donut(ag.buckets, ag.total, lakh(ag.total))}<div class="agel">${ag.buckets.map((b, i) => `<div><span class="lg" style="background:${AGC[i]}"></span>${AGN[i]}<b>${lakh(b)}</b></div>`).join("")}</div></div></div>`,
+      owes: () => `<div><h3>Who owes you most</h3><div class="card">${rowsHtml(o.topRecv.map((x) => ({ l: x.name, av: x.name, r: money(x.amt), id: x.name })))}</div>
+</div>`,
+      owe: () => `<div><h3>You owe most</h3><div class="card">${rowsHtml(o.topPay.map((x) => ({ l: x.name, av: x.name, r: money(x.amt), id: x.name })))}</div></div>`,
+      cashl: () => `<div><h3>Cash and bank ledgers</h3><div class="card">${rowsHtml(o.cashLedgers.map((x) => ({ l: x.name, r: money(x.amt), rs: x.amt < 0 ? "overdraft" : "", id: x.name })))}</div></div>`,
+    };
+    const B = {
+      prove: () => proveCard(), ask: () => askCard(), cal: () => calCard(), attention: () => attention(t),
+      summary: () => { const hh = vis("hero") ? P.hero() : "", tt = vis("tiles") ? P.tiles() : "", aa = vis("age") ? P.age() : ""; if (!hh && !tt && !aa) return ""; return `<div class="ovgrid">${hh}${tt || aa ? `<div class="ovr">${tt}${aa}</div>` : ""}</div>`; },
+      owes: () => P.owes(), owe: () => P.owe(), cashl: () => P.cashl(), trend: trendCard, coll: collectionsCard, mix: typeMixCard, profit: profitCard, cmp: monthCompareCard, topc: topCustCard, topi: topItemsCard, wk: weekdayCard, latest: latestCard,
+    };
+    const part = (ids) => ids.filter((id) => vis(id) && B[id]).map((id) => B[id]()).join("");
+    return `${stamp()}${setupBanner()}${greeting(dt)}${ovEditor()}${part(OV.top)}<div class="ovlists">${part(OV.cards)}</div><div class="exb" style="margin-top:14px"><button class="btn" type="button" data-ovedit="1">${OVE.on ? "Done" : "Customise this page"}</button></div>`;
   }
+
+
+  /* ---------- Overview layout: which cards show, and in what order. Kept on this device, so the phone and the PC can differ. ---------- */
+  const OVE = { on: false };
+  const OVTOP = [["prove", "Check a number"], ["ask", "Ask your books"], ["cal", "Calendar reminders"], ["attention", "Needs attention"], ["summary", "Summary and ageing"]];
+  const OVCARDS = [["owes", "Who owes you most"], ["owe", "You owe most"], ["cashl", "Cash and bank ledgers"], ["trend", "Monthly trend"], ["coll", "Collections"], ["mix", "Vouchers by type"], ["profit", "Profit"], ["cmp", "Month compared"], ["topc", "Top customers"], ["topi", "Top items"], ["wk", "Selling days"], ["latest", "Latest entries"]];
+  const OVPARTS = [["hero", "Owed to you (big number)"], ["tiles", "Month tiles"], ["age", "Ageing of bills"]];
+  const OVSIMPLE = ["summary", "hero", "tiles", "age", "attention", "owes", "owe"];   // the "Simple" preset
+  function ovLay() {
+    const sv = ls.get("adm_ovlay", {}) || {}, fix = (def, got) => { const ids = def.map((x) => x[0]), keep = (Array.isArray(got) ? got : []).filter((x) => ids.includes(x)); return keep.concat(ids.filter((x) => !keep.includes(x))); };
+    return { top: fix(OVTOP, sv.top), cards: fix(OVCARDS, sv.cards), hide: Array.isArray(sv.hide) ? sv.hide : [] };
+  }
+  const ovSave = (l) => { ls.set("adm_ovlay", l); rerender(); };
+  function ovEditor() {
+    if (!OVE.on) return "";
+    const l = ovLay(), nm = Object.fromEntries(OVTOP.concat(OVCARDS, OVPARTS)), row = (g, id, i, n) => `<div class="rw"><label class="chk" style="margin:0;flex:1"><input type="checkbox" data-ovshow="${id}" ${l.hide.includes(id) ? "" : "checked"}> ${h(nm[id])}</label>${g ? `<span><button class="btn" type="button" data-ovmv="${g}:${i}:-1" ${i === 0 ? "disabled" : ""} aria-label="Move up">▲</button> <button class="btn" type="button" data-ovmv="${g}:${i}:1" ${i === n - 1 ? "disabled" : ""} aria-label="Move down">▼</button></span>` : ""}</div>`;
+    return `<div class="card" style="padding:12px;border:2px solid var(--acc)"><b>Customise this page</b><div class="dim">Tick what you want to see and move cards up or down. Saved on this device only.</div>
+      <div class="range" style="margin:8px 0"><button class="btn" type="button" data-ovpre="all">Show everything</button><button class="btn" type="button" data-ovpre="simple">Simple</button><button class="btn" type="button" data-ovpre="reset">Reset order</button></div>
+      <div class="dim" style="margin-top:6px">Top of the page</div>${l.top.map((id, i) => row("top", id, i, l.top.length)).join("")}
+      <div class="dim" style="margin-top:6px">Parts of the summary</div>${OVPARTS.map(([id]) => row("", id, 0, 1)).join("")}
+      <div class="dim" style="margin-top:6px">Cards below</div>${l.cards.map((id, i) => row("cards", id, i, l.cards.length)).join("")}</div>`;
+  }
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-ovedit],[data-ovmv],[data-ovpre]"); if (!t) return;
+    if (t.dataset.ovedit) { OVE.on = !OVE.on; rerender(); return; }
+    const l = ovLay();
+    if (t.dataset.ovmv) { const [g, i, d] = t.dataset.ovmv.split(":"), a = l[g], k = Number(i), n = k + Number(d); if (n < 0 || n >= a.length) return; [a[k], a[n]] = [a[n], a[k]]; ovSave(l); return; }
+    if (t.dataset.ovpre === "all") ovSave({ top: l.top, cards: l.cards, hide: [] });
+    else if (t.dataset.ovpre === "simple") ovSave({ top: l.top, cards: l.cards, hide: OVTOP.concat(OVCARDS, OVPARTS).map((x) => x[0]).filter((id) => !OVSIMPLE.includes(id)) });
+    else ovSave({ top: OVTOP.map((x) => x[0]), cards: OVCARDS.map((x) => x[0]), hide: l.hide });
+  });
+  document.addEventListener("change", (e) => { const c = e.target.closest("[data-ovshow]"); if (!c) return; const l = ovLay(), id = c.dataset.ovshow; l.hide = c.checked ? l.hide.filter((x) => x !== id) : l.hide.concat(id); ovSave(l); });
 
   /* ---------- extra overview cards: collections, voucher mix, top customers, selling days ---------- */
   function salesRows() { return R.dayBook(D.vouchers, D.fy.from, today()).rows; }
@@ -1734,7 +1780,7 @@
   async function makeInvoice() {
     const m = IS.m, g = (id) => (($("#" + id) || {}).value || "").trim(), b = biz(), gstin = g("is_g").toUpperCase();
     if (gstin && !/^\d{2}[A-Z0-9]{13}$/.test(gstin)) throw new Error("Customer GSTIN should be 15 characters.");
-    const blob = await Docs.invoicePdf({ biz: Object.assign({}, b, { name: b.name || coName(), gstin: (S.prof && S.prof.gstin) || "" }), inv: Object.assign({}, m, { partyGstin: gstin, partyAddr: g("is_a"), desc: g("is_d"), hsn: g("is_h") }) });
+    const blob = await Docs.invoicePdf({ biz: Object.assign({}, b, { name: b.name || coName(), gstin: (S.prof && S.prof.gstin) || "" }), inv: Object.assign({}, m, { partyGstin: gstin, partyAddr: g("is_a") || (m.billTo && m.billTo.addr) || "", billName: m.billTo ? m.billTo.name : "", ship: m.shipTo || null, desc: g("is_d"), hsn: g("is_h") }) });
     const name = "Invoice-" + String(m.no).replace(/[^A-Za-z0-9._-]+/g, "_") + ".pdf", co = b.name || coName();
     const text = `Dear ${m.party}, please find invoice ${m.no} dated ${m.date.split("-").reverse().join("-")} for Rs. ${Number(m.total).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.${upiLine()}\nThank you, ${co}.`;
     return { blob, name, text, phone: g("is_ph") };
@@ -2095,7 +2141,7 @@
 
   /* icons on the bottom tabs */
   (function () {
-    const P = { ai: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z", cap: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 100-8 4 4 0 000 8z", einv: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6", mfg: "M3 21V10l6 3V10l6 3V6h6v15zM7 17h2M13 17h2", dapp: "M4 7h13l3 4v6h-2M4 7v10h3M7 19a2 2 0 100-4 2 2 0 000 4zM16 19a2 2 0 100-4 2 2 0 000 4z", invest: "M4 19h16M6 16V9M11 16V5M16 16v-4M21 16V8", integ: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0zM12 17v4", fin: "M4 20V8M10 20V4M16 20v-9M22 20H2", lmatch: "M7 7h10M7 12h10M7 17h6M3 5l2 2-2 2M21 15l-2 2 2 2", guard: "M12 3l8 3v6c0 4.5-3.3 8-8 9-4.7-1-8-4.5-8-9V6l8-3zM9 12l2 2 4-4", crm: "M4 5h16v10H9l-5 4V5zM8 9h8M8 12h5", hr: "M8 7a3 3 0 106 0 3 3 0 00-6 0M3 20a6 6 0 0112 0M17 8l2 2 3-3M16 20h5", field: "M12 21s7-5.3 7-11a7 7 0 10-14 0c0 5.7 7 11 7 11zM12 12a2 2 0 100-4 2 2 0 000 4z", collect: "M3 6h18v12H3zM3 10h18M7 15h4", catalog: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", payrun: "M3 7h18v10H3V7zM3 11h18M7 15h3", gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
+    const P = { ai: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z", cap: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 100-8 4 4 0 000 8z", einv: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6", mfg: "M3 21V10l6 3V10l6 3V6h6v15zM7 17h2M13 17h2", dapp: "M4 7h13l3 4v6h-2M4 7v10h3M7 19a2 2 0 100-4 2 2 0 000 4zM16 19a2 2 0 100-4 2 2 0 000 4z", invest: "M4 19h16M6 16V9M11 16V5M16 16v-4M21 16V8", integ: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0zM12 17v4", mvch: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6", fin: "M4 20V8M10 20V4M16 20v-9M22 20H2", lmatch: "M7 7h10M7 12h10M7 17h6M3 5l2 2-2 2M21 15l-2 2 2 2", guard: "M12 3l8 3v6c0 4.5-3.3 8-8 9-4.7-1-8-4.5-8-9V6l8-3zM9 12l2 2 4-4", crm: "M4 5h16v10H9l-5 4V5zM8 9h8M8 12h5", hr: "M8 7a3 3 0 106 0 3 3 0 00-6 0M3 20a6 6 0 0112 0M17 8l2 2 3-3M16 20h5", field: "M12 21s7-5.3 7-11a7 7 0 10-14 0c0 5.7 7 11 7 11zM12 12a2 2 0 100-4 2 2 0 000 4z", collect: "M3 6h18v12H3zM3 10h18M7 15h4", catalog: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", payrun: "M3 7h18v10H3V7zM3 11h18M7 15h3", gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
     document.querySelectorAll("#tabs button").forEach((b) => { const d = P[b.dataset.v]; if (!d) return; b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg><span>${b.textContent}</span>`; });
   })();
 
@@ -2238,7 +2284,7 @@
 
 /* ---- Overview quick-launch hub (built from the visible navigation, so it follows roles and add-ons) ---- */
 (() => {
-  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", catalog: "Money", collect: "Money", field: "Money", fin: "Insights", lmatch: "Money", guard: "Insights", crm: "Money", hr: "Money", ai: "Insights", cap: "Money", einv: "Money", mfg: "Money", dapp: "Money", invest: "Insights", integ: "Setup", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
+  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", catalog: "Money", collect: "Money", field: "Money", fin: "Insights", lmatch: "Money", guard: "Insights", crm: "Money", hr: "Money", ai: "Insights", cap: "Money", mvch: "Money", einv: "Money", mfg: "Money", dapp: "Money", invest: "Insights", integ: "Setup", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
   const TONE = { Money: "t1", Insights: "t2", Setup: "t3" };
   const SV = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const FB = { dev: SV('<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>'), todo: SV('<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'), rules: SV('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'), setup: SV('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3h0a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5h0a1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8v0a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>') };

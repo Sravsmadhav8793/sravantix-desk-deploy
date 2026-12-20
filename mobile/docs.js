@@ -53,11 +53,20 @@
     doc.setFont("helvetica", "bold"); doc.setFontSize(15); doc.setTextColor(59, 55, 200); txt(b.gstin ? "TAX INVOICE" : "INVOICE", R, 16, { align: "right" });
     doc.setFontSize(9.5); doc.setTextColor(20, 20, 58); txt("Invoice no: " + (v.no || ""), R, 23, { align: "right" }); txt("Date: " + dmy(v.date), R, 28, { align: "right" });
     y = Math.max(y, 32) + 3; doc.setDrawColor(213, 213, 230); doc.line(M, y, R, y); y += 7;
+    const y0 = y, sh = v.ship;
     doc.setFont("helvetica", "bold"); doc.setFontSize(8.5); doc.setTextColor(85, 86, 122); txt("BILL TO", M, y); y += 5;
-    doc.setFontSize(11); doc.setTextColor(20, 20, 58); txt(v.party || "", M, y); y += 5;
+    doc.setFontSize(11); doc.setTextColor(20, 20, 58); txt(v.billName || v.party || "", M, y); y += 5;
     doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(85, 86, 122);
-    for (const ln of doc.splitTextToSize(v.partyAddr || "", 110)) { txt(ln, M, y); y += 4; }
+    for (const ln of doc.splitTextToSize(v.partyAddr || "", sh ? 80 : 110)) { txt(ln, M, y); y += 4; }
     if (v.partyGstin) { txt("GSTIN: " + v.partyGstin, M, y); y += 4; }
+    if (sh) {   // Ship To sits in the right half; the page continues below whichever side is taller
+      let y2 = y0; doc.setFont("helvetica", "bold"); doc.setFontSize(8.5); txt("SHIP TO", 110, y2); y2 += 5;
+      doc.setFontSize(11); doc.setTextColor(20, 20, 58); txt(sh.name || "", 110, y2); y2 += 5;
+      doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(85, 86, 122);
+      for (const ln of doc.splitTextToSize(sh.addr || "", 85)) { txt(ln, 110, y2); y2 += 4; }
+      if (sh.gstin) { txt("GSTIN: " + sh.gstin, 110, y2); y2 += 4; }
+      y = Math.max(y, y2);
+    }
     y += 5;
     // table
     doc.setFillColor(239, 239, 248); doc.rect(M, y, R - M, 8, "F"); doc.setFont("helvetica", "bold"); doc.setFontSize(9); doc.setTextColor(20, 20, 58);
