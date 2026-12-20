@@ -47,3 +47,17 @@ Create `/data/wa.json` (the same folder that holds cloud.db), readable by root o
 
 ## Not done here
 Telugu, Hindi and Kannada versions of the templates. Each language needs its own approved template and a native speaker's proofreading.
+
+## Balance replies (optional)
+
+When a customer you have listed in Desk (Integrations, WhatsApp balance) sends BALANCE, the server replies with their balance from your books.
+Add these two lines to `wa.json` to switch it on:
+
+    "auto_reply": true,
+    "business": "Your business name"
+
+- Only listed numbers get a reply, and only for BALANCE (or HI / HELP). Everything else is ignored.
+- Each number is answered at most once a minute, and at most 100 replies a day.
+- A customer who sends STOP is never answered again.
+- The balance is read from TallyPrime on your PC for that one ledger. If the PC is off, the customer is told to contact you.
+- It works only after the webhook (`app_secret`, `verify_token`) is set up and `mode` is `live`.
