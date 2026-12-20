@@ -78,7 +78,7 @@
     const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } });
     if (r.ok) boot(); else $("#gateMsg").textContent = r.status === 429 ? "Too many tries. Wait a minute." : "Wrong PIN.";
   };
-  const ROLE_TABS = { viewer: ["entry", "catalog", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["dev", "team", "connect", "setup"], owner: [] };
+  const ROLE_TABS = { viewer: ["entry", "catalog", "collect", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["dev", "team", "connect", "setup"], owner: [] };
   function applyRole() { applyRole0(); applyAddons(); }
   function applyRole0() {
     if (!S.cloud) return;
@@ -344,7 +344,7 @@
   const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open("adm", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const idbPut = async (k, v) => { try { const db = await idbOpen(); db.transaction("kv", "readwrite").objectStore("kv").put(v, k); } catch {} };
   const idbGet = async (k) => { try { const db = await idbOpen(); return await new Promise((res) => { const q = db.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch { return null; } };
-  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items", "catalog"];
+  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items", "catalog", "collect"];
   function refreshLive() { if (DATA_VIEWS.includes(D.view) && D.ledgers && D.view !== "items" && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && D.view !== "overview")) { try { rerender(true); } catch {} } }
   /* Gentle loading: Tally gets one month at a time and a short rest after each slow answer, so a big company is never asked for months of vouchers in one go. */
   const BADK = () => "adm_badweeks:" + S.company;
@@ -491,7 +491,35 @@
       <div class="agebody">${donut(ag.buckets, ag.total, lakh(ag.total))}<div class="agel">${ag.buckets.map((b, i) => `<div><span class="lg" style="background:${AGC[i]}"></span>${AGN[i]}<b>${lakh(b)}</b></div>`).join("")}</div></div></div></div></div>
     <div class="ovlists"><div><h3>Who owes you most</h3><div class="card">${rowsHtml(o.topRecv.map((x) => ({ l: x.name, av: x.name, r: money(x.amt), id: x.name })))}</div>
 </div><div><h3>You owe most</h3><div class="card">${rowsHtml(o.topPay.map((x) => ({ l: x.name, av: x.name, r: money(x.amt), id: x.name })))}</div></div>
-    <div><h3>Cash and bank ledgers</h3><div class="card">${rowsHtml(o.cashLedgers.map((x) => ({ l: x.name, r: money(x.amt), rs: x.amt < 0 ? "overdraft" : "", id: x.name })))}</div></div>${trendCard()}${profitCard()}${monthCompareCard()}${topItemsCard()}${latestCard()}</div>`;
+    <div><h3>Cash and bank ledgers</h3><div class="card">${rowsHtml(o.cashLedgers.map((x) => ({ l: x.name, r: money(x.amt), rs: x.amt < 0 ? "overdraft" : "", id: x.name })))}</div></div>${trendCard()}${collectionsCard()}${typeMixCard()}${profitCard()}${monthCompareCard()}${topCustCard()}${topItemsCard()}${weekdayCard()}${latestCard()}</div>`;
+  }
+
+  /* ---------- extra overview cards: collections, voucher mix, top customers, selling days ---------- */
+  function salesRows() { return R.dayBook(D.vouchers, D.fy.from, today()).rows; }
+  function collectionsCard() {
+    const rows = salesRows(), s = rows.filter((r) => r.type === "Sales"), billed = s.reduce((a, r) => a + r.amount, 0), got = rows.filter((r) => r.type === "Receipt").reduce((a, r) => a + r.amount, 0);
+    if (!billed) return "";
+    const pc = Math.min(100, Math.round((got / billed) * 100));
+    return `<div class="card" style="padding:14px 16px"><b>Collections</b><div class="dim" style="margin:2px 0">Money received compared with sales in ${h(D.fy.label)}</div><div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:24px;font-weight:700">${pc}%</span><small class="dim" style="margin:0">${lakh(got)} collected · ${lakh(billed)} billed</small></div><div class="colbar"><i style="width:${pc}%"></i></div><div class="kpis" style="grid-template-columns:1fr 1fr"><div class="kpi"><small>Bills</small><b>${s.length}</b></div><div class="kpi"><small>Average bill</small><b>${money(billed / s.length)}</b></div></div></div>`;
+  }
+  function typeMixCard() {
+    const rows = salesRows(), cnt = R.typeCounts(rows), ks = ["Sales", "Purchase", "Receipt", "Payment"], vals = ks.map((k) => cnt[k] || 0), n = vals.reduce((a, b) => a + b, 0);
+    if (!n) return "";
+    return `<div class="card agecard" style="padding:14px 16px"><b>Vouchers by type</b><div class="dim" style="margin:2px 0">How many vouchers of each type in ${h(D.fy.label)}</div><div class="agebody">${donut(vals, n, String(n))}<div class="agel">${ks.map((k, i) => `<div><span class="lg" style="background:${AGC[i]}"></span>${k}<b>${vals[i]}</b></div>`).join("")}</div></div></div>`;
+  }
+  function topCustCard() {
+    const by = {}; salesRows().filter((r) => r.type === "Sales" && r.party).forEach((r) => { const o = by[r.party] || (by[r.party] = { name: r.party, amt: 0, n: 0 }); o.amt += r.amount; o.n++; });
+    const top = Object.values(by).sort((a, b) => b.amt - a.amt).slice(0, 5), mx = top[0] ? top[0].amt : 1;
+    if (!top.length) return "";
+    return `<div class="card" style="padding:14px 16px"><b>Top customers</b><div class="dim" style="margin:2px 0 6px">Who bought the most in ${h(D.fy.label)}</div><div class="hbar">${top.map((x, i) => `<div class="hb tap" data-led="${h(x.name)}"><div class="hbt"><span>${i + 1}. ${h(x.name)}</span><b>${lakh(x.amt)}</b></div><i style="width:${Math.max(3, Math.round((x.amt / mx) * 100))}%"></i><small>${x.n} ${x.n === 1 ? "bill" : "bills"}</small></div>`).join("")}</div></div>`;
+  }
+  function weekdayCard() {
+    const s = salesRows().filter((r) => r.type === "Sales"); if (s.length < 3) return "";
+    const from = Date.parse(D.fy.from + "T00:00:00Z"), to = Date.parse(today() + "T00:00:00Z"), occ = [0, 0, 0, 0, 0, 0, 0], tot = [0, 0, 0, 0, 0, 0, 0];
+    for (let d = from; d <= to; d += 86400000) occ[new Date(d).getUTCDay()]++;
+    s.forEach((r) => { tot[new Date(r.date + "T00:00:00Z").getUTCDay()] += r.amount; });
+    const avg = tot.map((v, i) => (occ[i] ? v / occ[i] : 0)), mx = Math.max(1, ...avg), N = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], best = avg.indexOf(Math.max(...avg));
+    return `<div class="card" style="padding:14px 16px"><b>When you sell</b><div class="dim" style="margin:2px 0">Average sales on each day of the week in ${h(D.fy.label)}</div><div class="wkbars">${avg.map((v, i) => `<div><i style="height:${Math.max(3, Math.round((v / mx) * 88))}px" title="${N[i]}"></i>${N[i]}<small>${lakh(v)}</small></div>`).join("")}</div><div class="hint">Strongest weekday: ${N[best]}.</div></div>`;
   }
 
   function rangeOf(k) {
@@ -520,16 +548,18 @@
     return { d, base, rows: base.filter((r) => !D.dtype || r.type === D.dtype) };
   }
   function vDaybook() {
-    const { d, base, rows } = dbRows(), cnt = R.typeCounts(base);
+    const { base, rows } = dbRows(), cnt = R.typeCounts(base), sum = (ty) => base.filter((r) => r.type === ty).reduce((s, r) => s + r.amount, 0);
     const types = Object.keys(cnt).sort((x, y) => cnt[y] - cnt[x]);
     const chips = `<div class="range"><button data-dtype="" class="${!D.dtype ? "on" : ""}">All ${base.length}</button>${types.map((k) => `<button data-dtype="${h(k)}" class="${D.dtype === k ? "on" : ""}">${h(k)} ${cnt[k]}</button>`).join("")}</div>`;
-    const days = R.groupDays(rows.slice(0, 200));
-    const body = days.map((g) => `<div class="dh"><b>${h(dayLabel(g.date))}</b><span>${g.rows.length} ${g.rows.length === 1 ? "voucher" : "vouchers"} · ${money(g.total)}</span></div><div class="card">${rowsHtml(g.rows.map((r) => ({ l: `<span class="tb ${TCLS[r.type] || ""}">${h(r.type)}</span> ${h(r.party || "(no party)")}`.replace(/&amp;/g, "&amp;"), s: `${r.number ? "#" + r.number : ""}${r.reference ? " · " + r.reference : ""}${r.narration ? " · " + r.narration.slice(0, 60) : ""}`.replace(/^ · /, ""), r: money(r.amount), id: r.party })).map((x) => ({ ...x, raw: true })))}</div>`).join("");
-    return `${stamp()}${rangeBar(D.range)}<input id="dbq" placeholder="Search party, narration, UTR" value="${h(D.q)}">${chips}
-    <div class="kpis"><div class="kpi"><small>Vouchers</small><b>${rows.length}</b></div><div class="kpi"><small>Total value</small><b>${money(rows.reduce((s, r) => s + r.amount, 0))}</b></div></div>
-    ${body || '<div class="card"><div class="rw"><div class="hint">Nothing in this period.</div></div></div>'}
-    ${rows.length > 200 ? `<div class="dim">Showing the newest 200 of ${rows.length}. Narrow the search or the type.</div>` : ""}
-    <div class="range" style="margin-top:12px"><button data-csv="daybook">Download as CSV (${rows.length})</button></div>`;
+    const [f, t] = rangeOf(D.range), shown = rows.slice(0, 200);
+    const tl = (n, v, c) => `<div class="dbtile ${c}"><small>${n}</small><b>${v}</b></div>`;
+    const body = shown.map((r) => `<div class="dbrow${r.party ? " tap" : ""}" ${r.party ? `data-led="${h(r.party)}"` : ""}><div class="dbtop"><span class="tb ${TCLS[r.type] || ""}">${h(r.type)}</span><span class="dbno">${h(r.number ? "#" + r.number : "")}</span><span class="dbdate">${h(dmy(r.date))}</span></div><div class="dbmain"><div><b>${h(r.party || "(no party)")}</b><small>${h([r.reference, (r.narration || "").slice(0, 80)].filter(Boolean).join(" · "))}</small></div><div class="dbamt">${money(r.amount)}</div></div></div>`).join("");
+    return `${stamp()}<h3 style="font-size:20px;color:var(--tx);margin:6px 0 2px">Day Book</h3><div class="dim">All vouchers for the dates you pick. Tap one to open that party.</div>
+    <div class="exb"><button data-csv="daybook" class="btn" type="button">Excel</button><button data-print="1" class="btn" type="button">PDF</button></div>
+    <input id="dbq" placeholder="Search party, bill no., ref or narration" value="${h(D.q)}">${rangeBar(D.range)}<div class="dim">${h(dmy(f))} to ${h(dmy(t))}</div>${chips}
+    <div class="dbtiles">${tl("Vouchers", rows.length, "")}${tl("Sales", money(sum("Sales")), "s")}${tl("Purchases", money(sum("Purchase")), "p")}${tl("Receipts", money(sum("Receipt")), "r")}${tl("Payments", money(sum("Payment")), "y")}</div>
+    <div class="card dbcard">${body || '<div class="rw"><div class="hint">Nothing in this period.</div></div>'}</div>
+    <div class="dim" style="text-align:center">Showing ${shown.length} of ${rows.length}${rows.length > 200 ? ". Narrow the search or the type to see the rest." : ""}</div>`;
   }
 
   const LK = [["all", "All"], ["debtor", "Debtors"], ["creditor", "Creditors"], ["cash", "Cash & bank"], ["income", "Income"], ["expense", "Expenses"], ["other", "Other"]];
@@ -543,24 +573,39 @@
     <div class="card">${rowsHtml(f.rows.slice(0, 150).map((r) => ({ l: r.name, s: r.parent, r: `<span class="${r.closing < 0 ? "dr-c" : "cr-c"}">${money(r.closing)} ${drcr(r.closing)}</span>`, id: r.name })))}</div>
     <div class="range" style="margin-top:12px"><button data-csv="ledgers">Download as CSV (${f.rows.length})</button></div>`;
   }
+  const LIMS = () => ls.get("adm_climit", {}) || {};
+  const SPER = [["fy", "This FY"], ["30", "Last 30 days"], ["month", "This month"], ["all", "All loaded"]];
+  function stRange() {
+    const k = D.sper || "fy", t = today();
+    if (k === "30") return [new Date(Date.parse(t + "T00:00:00Z") - 29 * 86400000).toISOString().slice(0, 10), t];
+    if (k === "month") return [R.monthStart(t), t];
+    if (k === "all") return ["0000-01-01", "9999-12-31"];
+    return [D.fy.from, D.fy.to];
+  }
   function stLines(name) {
-    const st = R.statement(name, D.ledgers, D.vouchers, D.fy.from, D.fy.to); if (!st) return null;
-    const q = (D.sq || "").toLowerCase().trim(), asc = st.lines.filter((l) => !q || (l.narration + " " + l.type + " " + l.number).toLowerCase().includes(q));
-    return { st, asc };
+    const all = R.statement(name, D.ledgers, D.vouchers, "0000-01-01", "9999-12-31"); if (!all) return null;
+    const [f, to] = stRange(), before = all.lines.filter((l) => l.date < f), opening = before.length ? before[before.length - 1].balance : all.opening;
+    const inR = all.lines.filter((l) => l.date >= f && l.date <= to), closing = inR.length ? inR[inR.length - 1].balance : opening;
+    const q = (D.sq || "").toLowerCase().trim(), asc = inR.filter((l) => !q || (l.narration + " " + l.type + " " + l.number).toLowerCase().includes(q));
+    return { st: { parent: all.parent, opening, closing, lines: inR }, asc, from: f, to };
   }
   function vStatement(name) {
     const x = stLines(name);
     if (!x) { D.led = ""; return vLedgers(); }
-    const { st, asc } = x, lines = asc.slice().reverse(), tot = R.statementTotals(asc), months = R.statementMonths(st.lines);
-    const mx = Math.max(1, ...months.map((m) => Math.max(m.debit, m.credit)));
-    return `<button class="btn" data-back>← Ledgers</button><h3 style="color:var(--tx);font-size:18px">${h(name)}</h3><div class="dim">${h(st.parent)} · ${h(D.fy.label)}</div>
-    <div class="kpis"><div class="kpi"><small>Opening (${h(D.fy.label)})</small><b>${money(st.opening)} ${drcr(st.opening)}</b></div><div class="kpi"><small>Closing</small><b>${money(st.closing)} ${drcr(st.closing)}</b></div>
-    <div class="kpi"><small>Total debit</small><b class="dr-c">${money(tot.debit)}</b></div><div class="kpi"><small>Total credit</small><b class="cr-c">${money(tot.credit)}</b></div></div>
-    ${months.length > 1 ? `<h3>Month by month</h3><div class="card">${months.map((m) => `<div class="brow"><span>${MN[+m.month.slice(5) - 1]} ${m.month.slice(2, 4)}</span><div><div class="bar dbar" style="width:${Math.round((m.debit / mx) * 100)}%"></div><div class="bar cbar" style="width:${Math.round((m.credit / mx) * 100)}%"></div></div><span class="mclose">${money(m.closing)} ${drcr(m.closing)}</span></div>`).join("")}<div class="dim" style="margin:6px 0 0"><span class="lg" style="background:#c62839"></span>Debit <span class="lg" style="background:#0b7a4b;margin-left:10px"></span>Credit, with the closing balance of each month</div></div>` : ""}
-    <input id="sq" placeholder="Search this ledger" value="${h(D.sq || "")}">
-    <div class="card">${rowsHtml(lines.slice(0, 200).map((l) => ({ l: l.narration || l.type, s: `${dmy(l.date)} · ${l.type}${l.number ? " #" + l.number : ""}`, r: `<span class="${l.debit ? "dr-c" : "cr-c"}">${money(l.debit || l.credit)} ${l.debit ? "Dr" : "Cr"}</span>`, rs: `bal ${money(l.balance)} ${drcr(l.balance)}` })))}</div>
-    <div class="dim">${asc.length} entries${asc.length > 200 ? ", showing the newest 200" : ""}</div>
-    <div class="range"><button data-csv="statement">Download statement as CSV (${asc.length})</button></div>`;
+    const { st, asc } = x, lines = asc.slice(0, 300), tot = R.statementTotals(asc), row = D.ledgers.rows.find((r) => r.name === name) || {};
+    const kind = row.kind, label = kind === "creditor" ? "Total purchases" : kind === "debtor" ? "Total sales" : "Total debit", keyT = kind === "creditor" ? "Purchase" : "Sales";
+    const bills = asc.filter((l) => l.type === keyT), billSum = bills.reduce((s, l) => s + (l.debit || l.credit), 0);
+    const bal = st.closing, lim = LIMS()[name] || 0, used = kind === "debtor" ? Math.max(0, -bal) : 0;
+    const per = `<div class="range">${SPER.map(([k, n]) => `<button data-sper="${k}" class="${(D.sper || "fy") === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
+    const limCard = kind === "debtor" ? `<div class="card" style="padding:12px"><div class="hrow"><span>Credit limit</span><b>${lim ? money(lim) : "Not set"}</b></div>${lim ? `<div class="meter"><i style="width:${Math.min(100, Math.round((used / lim) * 100))}%" class="${used > lim ? "over" : ""}"></i></div><div class="hint">${money(used)} of ${money(lim)} used (${Math.round((used / lim) * 100)}%)${used > lim ? ". Over the limit." : ""}</div>` : ""}<div class="row2" style="margin-top:8px"><input id="climit" inputmode="decimal" placeholder="Set credit limit ₹" value="${lim || ""}"><button class="btn" data-setlim="${h(name)}" type="button">Save</button></div><div class="hint">Saved on this device only. Tally is not changed.</div></div>` : "";
+    return `<button class="btn" data-back>← Ledgers</button>
+    <div class="sthead"><div><h3 style="color:var(--tx);font-size:20px;margin:6px 0 0">${h(name)}</h3><div class="dim">${h(st.parent)}</div></div><div class="stbal"><b class="${bal < 0 ? "dr-c" : "cr-c"}">${money(bal)} ${drcr(bal)}</b><small>${kind === "creditor" ? (bal > 0 ? "you owe them" : "") : kind === "debtor" ? (bal < 0 ? "they owe you" : "") : ""}</small></div></div>
+    <div class="exb"><button data-csv="statement" class="btn" type="button">Excel</button><button data-print="1" class="btn" type="button">PDF</button></div>${limCard}
+    <div class="card" style="padding:12px"><div class="dim" style="margin:0 0 6px">Statement period · ${h(x.from < "1000" ? "all loaded months" : dmy(x.from) + " to " + dmy(x.to))}</div>${per}</div>
+    <div class="card" style="padding:12px"><div class="hrow"><span>${label}<small>${bills.length} bills</small></span><b>${money(kind === "creditor" || kind === "debtor" ? billSum : tot.debit)}</b></div><div class="hrow"><span>Total debit</span><b class="dr-c">${money(tot.debit)}</b></div><div class="hrow"><span>Total credit</span><b class="cr-c">${money(tot.credit)}</b></div></div>
+    <input id="sq" placeholder="Search bill no., type or particulars" value="${h(D.sq || "")}">
+    <div class="card dbcard"><div class="strow op"><span>Opening balance</span><b>${money(st.opening)} ${drcr(st.opening)}</b></div>${lines.map((l) => `<div class="strow"><div class="stl"><div class="stt"><span class="tb ${TCLS[l.type] || ""}">${h(l.type)}</span><span class="dbno">${h(l.number ? "#" + l.number : "")}</span><span class="dbdate">${h(dmy(l.date))}</span></div><div class="stn">${h((l.narration || "").slice(0, 120))}</div></div><div class="str"><b class="${l.debit ? "dr-c" : "cr-c"}">${money(l.debit || l.credit)} ${l.debit ? "Dr" : "Cr"}</b><small>${money(l.balance)} ${drcr(l.balance)}</small></div></div>`).join("") || '<div class="rw"><div class="hint">No entries in this period.</div></div>'}<div class="strow op"><span>Closing balance</span><b>${money(st.closing)} ${drcr(st.closing)}</b></div></div>
+    <div class="dim" style="text-align:center">${asc.length} entries${asc.length > 300 ? ", showing the first 300. Use Excel for all." : ""}</div>`;
   }
 
   const CR = [["fy", "This FY"], ["q1", "Q1 Apr-Jun"], ["q2", "Q2 Jul-Sep"], ["q3", "Q3 Oct-Dec"], ["q4", "Q4 Jan-Mar"], ["month", "This month"]];
@@ -590,13 +635,54 @@
 
 
   async function loadStock() { if (D.stock) return; D.stock = C.parseStock(await api(C.stockReq(S.company))); }
+  const REORD = () => ls.get("adm_reorder", {}) || {};
   function vItems() {
-    const q = (D.iq || "").toLowerCase().trim(), all = D.stock || [], rows = all.filter((x) => !q || (x.name + " " + x.parent).toLowerCase().includes(q)).sort((a, b) => b.value - a.value);
+    const q = (D.iq || "").toLowerCase().trim(), all = D.stock || [], re = REORD(), low = all.filter((x) => re[x.name] > 0 && x.qty <= re[x.name]);
+    const rows = all.filter((x) => (!q || (x.name + " " + x.parent).toLowerCase().includes(q)) && (!D.ilow || low.includes(x))).sort((a, b) => b.value - a.value);
     const tot = all.reduce((s, x) => s + x.value, 0);
     return `${stamp()}<div class="kpis"><div class="kpi"><small>Stock items</small><b>${all.length}</b></div><div class="kpi"><small>Total stock value</small><b>${money(tot)}</b></div></div>
-    <input id="iq" placeholder="Search items" value="${h(D.iq || "")}"><div class="card">${rowsHtml(rows.slice(0, 150).map((x) => ({ l: x.name, s: x.parent, r: money(x.value), rs: `${x.qty.toLocaleString("en-IN")} ${x.unit}` })))}</div>
+    ${low.length ? `<div class="warn bad" style="margin:8px 0"><b>${low.length} ${low.length === 1 ? "item is" : "items are"} at or below the reorder level</b><div class="hint">${low.slice(0, 6).map((x) => h(x.name)).join(", ")}${low.length > 6 ? "…" : ""}</div><button class="btn" data-ilow="${D.ilow ? "" : "1"}" type="button" style="width:auto;margin-top:6px">${D.ilow ? "Show all items" : "See which"}</button></div>` : ""}
+    <input id="iq" placeholder="Search item name or group" value="${h(D.iq || "")}"><div class="card">${rows.slice(0, 150).map((x) => `<div class="rw"><div><b>${h(x.name)}</b><small>${h(x.parent)} · ${x.qty.toLocaleString("en-IN")} ${h(x.unit)}</small><div class="reord">Reorder at <input data-reord="${h(x.name)}" inputmode="decimal" value="${re[x.name] || ""}" placeholder="qty"> ${h(x.unit)}${re[x.name] > 0 && x.qty <= re[x.name] ? ' <span class="tb bad">low</span>' : ""}</div></div><div class="r"><b>${money(x.value)}</b></div></div>`).join("") || '<div class="rw"><div class="hint">No items.</div></div>'}</div>
+    <div class="hint">Reorder levels are saved on this device only. Tally is not changed.</div>
     ${all.length ? "" : '<div class="dim">No stock items in this company, or inventory is switched off in Tally.</div>'}`;
   }
+  document.addEventListener("change", (e) => { const n = e.target.dataset && e.target.dataset.reord; if (n === undefined || n === "") return; const m = REORD(), v = Number(String(e.target.value).replace(/[^\d.]/g, "")) || 0; if (v) m[n] = v; else delete m[n]; ls.set("adm_reorder", m); rerender(); });
+  document.addEventListener("click", (e) => { const b = e.target.closest("[data-ilow]"); if (b) { D.ilow = b.dataset.ilow === "1"; rerender(); } });
+  /* ---------- Collect: who owes money, what they promised, calls made. Saved on this device ---------- */
+  const COL = () => ls.get("adm_collect", {}) || {};
+  const colSave = (m) => ls.set("adm_collect", m);
+  const CF = { party: "", mode: "", err: "" };
+  const outOf = (name) => { const r = (D.ledgers ? D.ledgers.rows : []).find((x) => x.name === name); return r ? Math.max(0, -r.closing) : 0; };
+  function vCollect() {
+    const m = COL(), td = today(), deb = (D.ledgers ? D.ledgers.rows : []).filter((r) => r.kind === "debtor" && r.closing < -0.5);
+    const owed = deb.reduce((s, r) => s + -r.closing, 0), st = (n) => { const c = m[n] || {}, p = c.promise; if (!p) return ""; const paid = p.base - outOf(n) >= p.amt * 0.9; return paid ? "kept" : p.date < td ? "missed" : p.date === td ? "due" : "soon"; };
+    const lists = { due: [], follow: [], missed: [], kept: [] };
+    deb.forEach((r) => { const c = m[r.name] || {}, s = st(r.name); if (s === "due") lists.due.push(r); else if (s === "missed") lists.missed.push(r); else if (s === "kept" && c.promise.date >= new Date(Date.parse(td + "T00:00:00Z") - 7 * 86400000).toISOString().slice(0, 10)) lists.kept.push(r); if (c.follow && c.follow <= td && s !== "kept") lists.follow.push(r); });
+    const promised = deb.filter((r) => ["due", "soon", "missed"].includes(st(r.name))).reduce((s, r) => s + m[r.name].promise.amt, 0);
+    const card = (r, tag) => { const c = m[r.name] || {}, p = c.promise, last = (c.calls || [])[0]; return `<div class="clcard"><div class="cltop"><div><b>${h(r.name)}</b><small>${p ? `Promised ${money(p.amt)} by ${h(dmy(p.date))}${p.note ? " · " + h(p.note) : ""}` : "No promise yet"}</small>${last ? `<small>Last call ${h(dmy(last.at.slice(0, 10)))}: ${h(last.res)}${last.note ? " · " + h(last.note) : ""}</small>` : ""}${c.follow ? `<small>Follow up ${h(dmy(c.follow))}</small>` : ""}</div><div style="text-align:right"><b class="dr-c">${money(-r.closing)}</b>${tag ? `<span class="tb ${tag === "missed" ? "miss" : tag === "kept" ? "ok" : "warn"}">${tag === "missed" ? "Broken" : tag === "kept" ? "Kept" : "Due"}</span>` : ""}</div></div><div class="cla"><button class="btn" data-cl="call" data-n="${h(r.name)}" type="button">Log call</button><button class="btn" data-cl="promise" data-n="${h(r.name)}" type="button">New promise</button><button class="btn" data-led="${h(r.name)}" type="button">Statement</button></div></div>`; };
+    const sec = (title, arr, tag) => arr.length ? `<h3>${title} (${arr.length})</h3>${arr.map((r) => card(r, tag)).join("")}` : "";
+    const q = (D.cq2 || "").toLowerCase().trim(), rest = deb.filter((r) => !q || r.name.toLowerCase().includes(q)).sort((a, b) => a.closing - b.closing);
+    const form = CF.mode ? `<div class="card" style="padding:12px;border:2px solid var(--acc)"><b>${CF.mode === "call" ? "Log a call" : "New promise"} · ${h(CF.party)}</b>${CF.err ? `<div class="banner bad">${h(CF.err)}</div>` : ""}
+      ${CF.mode === "call" ? `<label>What happened<select id="clres"><option>Spoke, will pay</option><option>No answer</option><option>Asked for more time</option><option>Refused to pay</option><option>Disputed the bill</option></select></label>` : `<div class="row2"><label>Amount ₹<input id="clamt" inputmode="decimal" value="${Math.round(outOf(CF.party))}"></label><label>Will pay by<input type="date" id="cldate" value="${h(td)}"></label></div>`}
+      <label>Note (optional)<input id="clnote" placeholder="What they said"></label>${CF.mode === "call" ? `<label>Call again on (optional)<input type="date" id="clfollow"></label>` : ""}
+      <div class="row2" style="margin-top:8px"><button class="btn" data-cl="cancel" type="button">Cancel</button><button class="btn primary" data-cl="save" type="button">Save</button></div></div>` : "";
+    return `${stamp()}<h3 style="font-size:20px;color:var(--tx);margin:6px 0 2px">Collect</h3><div class="dim">Chase money that is due, note what each party says, and see who broke a promise. Notes are saved on this device only.</div>
+    <div class="kpis"><div class="kpi"><small>Total outstanding</small><b>${lakh(owed)}</b><small>${deb.length} parties</small></div><div class="kpi"><small>Promised, not paid</small><b>${lakh(promised)}</b></div><div class="kpi"><small>Promises due today</small><b>${lists.due.length}</b></div><div class="kpi"><small>Broken promises</small><b class="${lists.missed.length ? "dr-c" : ""}">${lists.missed.length}</b></div></div>
+    ${form}${sec("Promises due", lists.due, "due")}${sec("Follow-ups due", lists.follow, "")}${sec("Broken promises", lists.missed, "missed")}${sec("Kept in the last 7 days", lists.kept, "kept")}
+    <h3>All parties who owe you</h3><input id="clq" placeholder="Search parties" value="${h(D.cq2 || "")}">${rest.slice(0, 60).map((r) => card(r, st(r.name))).join("") || '<div class="dim">Nobody owes you anything right now.</div>'}`;
+  }
+  document.addEventListener("input", (e) => { if (e.target.id === "clq") { D.cq2 = e.target.value; rerender(true); } });
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-cl]"); if (!b || D.view !== "collect") return; const a = b.dataset.cl, n = b.dataset.n;
+    if (a === "call" || a === "promise") { CF.party = n; CF.mode = a; CF.err = ""; rerender(); const f = $("#v-collect"); if (f) f.scrollIntoView({ block: "start" }); return; }
+    if (a === "cancel") { CF.mode = ""; rerender(); return; }
+    if (a === "save") {
+      const m = COL(), c = m[CF.party] || (m[CF.party] = { calls: [] }), note = ($("#clnote").value || "").trim();
+      if (CF.mode === "call") { c.calls = c.calls || []; c.calls.unshift({ at: new Date().toISOString(), res: $("#clres").value, note }); const f = $("#clfollow").value; if (f) c.follow = f; }
+      else { const amt = Number(($("#clamt").value || "").replace(/[^\d.]/g, "")) || 0, date = $("#cldate").value; if (!(amt > 0) || !date) { CF.err = "Enter the amount and the date."; rerender(); return; } c.promise = { amt, date, note, base: outOf(CF.party), at: new Date().toISOString() }; c.calls = c.calls || []; }
+      colSave(m); CF.mode = ""; rerender();
+    }
+  });
   function vChecks() {
     const res = R.checks(D.ledgers, D.vouchers, D.fy.from, today()), bad = res.reduce((s, x) => s + x.items.length, 0);
     return `${stamp()}<div class="kpi"><small>Things to look at</small><div class="big-n ${bad ? "dr-c" : "ok-c"}">${bad}</div></div>` + res.map((g) => `<h3><span class="sev ${g.level}"></span>${h(g.title)} (${g.items.length})</h3><div class="card">${g.items.length ? rowsHtml(g.items.slice(0, 40).map((x) => ({ l: x.label, s: x.detail, r: x.amount ? money(x.amount) : "", id: x.label }))) : '<div class="rw"><div class="ok-c">All clear</div></div>'}</div>`).join("") +
@@ -1249,7 +1335,7 @@
     paintCt();
   }
 
-  const VIEWS = { payrun: vPayrun, reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, catalog: vCatalog, gst: vGst, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors, rules: vRules, setup: vSetup };
+  const VIEWS = { payrun: vPayrun, reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, catalog: vCatalog, collect: vCollect, gst: vGst, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors, rules: vRules, setup: vSetup };
 
   /* ---------- inbox: WhatsApp payment photos, bank statements, invoices ---------- */
   const PH = { data: null, cat: "all", st: "new", urls: {}, msg: "" };
@@ -1420,6 +1506,9 @@
     if (t.dataset && t.dataset.lkind) { D.lkind = t.dataset.lkind; rerender(); return; }
     if (t.dataset && t.dataset.lsort) { D.lsort = t.dataset.lsort; rerender(); return; }
     if (t.dataset && t.dataset.csv) { downloadCsv(t.dataset.csv); return; }
+    if (t.dataset && t.dataset.print) { window.print(); return; }
+    if (t.dataset && t.dataset.sper) { D.sper = t.dataset.sper; rerender(); return; }
+    if (t.dataset && t.dataset.setlim) { const m = LIMS(), v = Number(($("#climit").value || "").replace(/[^\d.]/g, "")) || 0; if (v) m[t.dataset.setlim] = v; else delete m[t.dataset.setlim]; ls.set("adm_climit", m); rerender(); return; }
     if (t.dataset && t.dataset.rm) { D.rm = t.dataset.rm; rerender(); return; }
     if (t.dataset && t.dataset.rage) { D.rage = t.dataset.rage; rerender(); return; }
     if (t.closest("[data-back]")) { D.led = ""; D.sq = ""; showView("ledgers"); return; }
@@ -1839,7 +1928,7 @@
 
   /* icons on the bottom tabs */
   (function () {
-    const P = { catalog: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", payrun: "M3 7h18v10H3V7zM3 11h18M7 15h3", gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
+    const P = { collect: "M3 6h18v12H3zM3 10h18M7 15h4", catalog: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", payrun: "M3 7h18v10H3V7zM3 11h18M7 15h3", gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
     document.querySelectorAll("#tabs button").forEach((b) => { const d = P[b.dataset.v]; if (!d) return; b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg><span>${b.textContent}</span>`; });
   })();
 
@@ -1976,7 +2065,7 @@
 
 /* ---- Overview quick-launch hub (built from the visible navigation, so it follows roles and add-ons) ---- */
 (() => {
-  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", catalog: "Money", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
+  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", catalog: "Money", collect: "Money", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
   const TONE = { Money: "t1", Insights: "t2", Setup: "t3" };
   const SV = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const FB = { dev: SV('<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>'), todo: SV('<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'), rules: SV('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'), setup: SV('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3h0a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5h0a1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8v0a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>') };
