@@ -52,6 +52,9 @@ QUEUE = load(QFILE, [])
 for _q in QUEUE:   # a restart mid-send leaves the outcome unknown: never re-send blindly
     if _q["status"] == "sending": _q["status"] = "unsure"; _q["msg"] = "The server stopped while sending. Check Tally for this entry before trying again."
 TODOS = load(TFILE, [])
+sys.path.insert(0, HERE)
+import integ as _integ
+
 FFILE = os.path.join(DATA, "field.json")
 FIELD = load(FFILE, {})
 for _k, _d in (("status", {}), ("visits", []), ("orders", []), ("cash", []), ("shops", {}), ("routes", []), ("barcodes", {}), ("settings", {"radius": 150, "needLoc": False, "incPct": 1, "targets": {}})): FIELD.setdefault(_k, _d)
@@ -59,6 +62,22 @@ def _km(a, b, c, d):
     import math
     p = math.pi / 180; x = math.sin((c - a) * p / 2) ** 2 + math.cos(a * p) * math.cos(c * p) * math.sin((d - b) * p / 2) ** 2
     return 12742000 * math.asin(math.sqrt(x))   # metres
+CFILE = os.path.join(DATA, "crm.json")
+CRM = load(CFILE, {})
+for _k, _d in (("leads", []), ("quotes", []), ("qseq", {})): CRM.setdefault(_k, _d)
+HFILE = os.path.join(DATA, "hr.json")
+HR = load(HFILE, {})
+for _k, _d in (("staff", []), ("att", {}), ("leaves", []), ("holidays", []), ("advances", []), ("locked", {}), ("settings", {"site": None, "radius": 200, "weekOff": 0, "needLoc": False, "otMult": 1.5, "hours": 8})): HR.setdefault(_k, _d)
+def _fy_tag(day):
+    y, m = int(day[:4]), int(day[5:7]); y0 = y if m >= 4 else y - 1
+    return "%02d-%02d" % (y0 % 100, (y0 + 1) % 100)
+def _num(v, lo=0.0, hi=1e10):
+    try: x = float(v)
+    except Exception: x = 0.0
+    return max(lo, min(hi, x))
+def _day(v):
+    v = str(v or "")[:10]
+    return v if re.fullmatch(r"\d{4}-\d\d-\d\d", v) else ""
 INSTATE = load(IFILE, {})   # relative photo path -> {status, note}
 
 TLOCK = threading.Lock()   # Tally answers one request at a time: never send two together
@@ -69,6 +88,8 @@ def tally_post(body, timeout=150):
         data, st = r.read(), r.status
     print("Tally answered in %.1f s (%d KB)" % (time.time() - t0, len(data) // 1024), flush=True)
     return data, st
+
+INTEG = _integ.Integ(DATA, tally_post)
 
 def read_result(raw):
     t = raw.decode("utf-16le", "replace") if raw[:2] in (b"\xff\xfe",) or (len(raw) > 1 and raw[1] == 0 and raw[0] != 0) else raw.decode("utf-8", "replace")
@@ -176,6 +197,11 @@ STATIC = {  # url path -> (file, type)
     "/learn.js": (os.path.join(HERE, "learn.js"), "application/javascript; charset=utf-8"),
     "/payrun.js": (os.path.join(HERE, "payrun.js"), "application/javascript; charset=utf-8"),
     "/voice.js": (os.path.join(HERE, "voice.js"), "application/javascript; charset=utf-8"),
+    "/fin.js": (os.path.join(HERE, "fin.js"), "application/javascript; charset=utf-8"),
+    "/ops.js": (os.path.join(HERE, "ops.js"), "application/javascript; charset=utf-8"),
+    "/ext.js": (os.path.join(HERE, "ext.js"), "application/javascript; charset=utf-8"),
+    "/ext2.js": (os.path.join(HERE, "ext2.js"), "application/javascript; charset=utf-8"),
+    "/gstdoc.js": (os.path.join(HERE, "gstdoc.js"), "application/javascript; charset=utf-8"),
     "/docs.js": (os.path.join(HERE, "docs.js"), "application/javascript; charset=utf-8"),
     "/sw.js": (os.path.join(HERE, "sw.js"), "application/javascript; charset=utf-8"),
     "/icon192.png": (os.path.join(ROOT, "icons", "icon192.png"), "image/png"),
@@ -242,14 +268,23 @@ class H(http.server.BaseHTTPRequestHandler):
             return
         self._send(404, b"not found")
 
-    def _json_in(self):
+    def _json_in(self, limit=MAX_BODY):
         n = int(self.headers.get("Content-Length") or 0)
-        if n <= 0 or n > MAX_BODY: return None
+        if n <= 0 or n > limit: return None
         try: return json.loads(self.rfile.read(n).decode("utf-8"))
         except Exception: return None
+    def _hr_apply(self, lv):   # an approved leave marks each unlocked day as leave
+        import datetime
+        d = datetime.date.fromisoformat(lv["from"]); end = datetime.date.fromisoformat(lv["to"]); n = 0
+        while d <= end and n < 62:
+            ds = d.isoformat()
+            if not HR["locked"].get(ds[:7], False): HR["att"].setdefault(ds, {})[lv["staff"]] = {"st": "L", "ot": 0}
+            d += datetime.timedelta(days=1); n += 1
     def _json_out(self, obj, code=200): self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def _api(self, path, method):
+        if path.startswith(("/api/int", "/api/ai/", "/api/call/", "/api/store/", "/api/wa/balance", "/api/invest/nav")):
+            return INTEG.handle(self, path, method)
         if path == "/api/queue" and method == "GET":
             with DLOCK: return self._json_out([{k: v for k, v in q.items() if k != "xml"} for q in QUEUE[-60:]][::-1])
         if path == "/api/queue" and method == "POST":
@@ -375,6 +410,162 @@ class H(http.server.BaseHTTPRequestHandler):
                     else: return self._send(404, b"not found")
                     save(FFILE, FIELD)
                 return self._json_out({"ok": True})
+        if path.startswith("/api/crm"):
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            who = (qs.get("_who") or ["Owner"])[0][:60] or "Owner"; role = (qs.get("_role") or ["owner"])[0]
+            boss = role in ("owner", "accountant"); now = time.time(); day = time.strftime("%Y-%m-%d")
+            mine = lambda l: boss or l.get("owner") == who or l.get("by") == who
+            if path == "/api/crm" and method == "GET":
+                with DLOCK:
+                    L = [l for l in CRM["leads"] if mine(l)]; ids = {l["id"] for l in L}
+                    return self._json_out({"me": who, "boss": boss, "day": day, "leads": L, "quotes": [x for x in CRM["quotes"] if boss or x.get("leadId") in ids or x.get("by") == who]})
+            if method == "POST":
+                b = self._json_in() or {}
+                with DLOCK:
+                    if path == "/api/crm/lead":
+                        nm = str(b.get("name", "")).strip()[:120]
+                        if not nm: return self._send(400, b"Enter the name.")
+                        l = next((x for x in CRM["leads"] if x["id"] == b.get("id")), None)
+                        if l and not mine(l): return self._send(403, b"This lead belongs to someone else.")
+                        stages = ("New", "Contacted", "Site visit", "Negotiation", "Won", "Lost")
+                        if not l:
+                            l = {"id": uuid.uuid4().hex[:10], "created": now, "by": who, "owner": who, "stage": "New", "log": [{"at": now, "by": who, "text": "Lead added"}]}; CRM["leads"].append(l)
+                        old = l.get("stage")
+                        l.update({"name": nm, "phone": str(b.get("phone", ""))[:20], "source": str(b.get("source", ""))[:40], "interest": str(b.get("interest", ""))[:160], "budget": _num(b.get("budget")),
+                            "temp": b.get("temp") if b.get("temp") in ("hot", "warm", "cold") else l.get("temp", "warm"), "next": _day(b.get("next")), "updated": now})
+                        if boss and b.get("owner"): l["owner"] = str(b["owner"])[:60]
+                        st = str(b.get("stage", l.get("stage")))
+                        if st in stages and st != old:
+                            l["stage"] = st; l["log"].append({"at": now, "by": who, "text": "Stage: %s to %s%s" % (old, st, (" (" + str(b.get("reason"))[:100] + ")") if b.get("reason") else "")})
+                        if b.get("note"): l["log"].append({"at": now, "by": who, "text": str(b["note"])[:300]})
+                        l["log"] = l["log"][-80:]
+                        out = {"ok": True, "id": l["id"]}
+                    elif path == "/api/crm/note":
+                        l = next((x for x in CRM["leads"] if x["id"] == b.get("id")), None)
+                        if not l or not mine(l): return self._send(404, b"not found")
+                        t = str(b.get("text", "")).strip()[:300]
+                        if t: l["log"].append({"at": now, "by": who, "text": t}); l["updated"] = now
+                        if "next" in b: l["next"] = _day(b.get("next"))
+                        l["log"] = l["log"][-80:]; out = {"ok": True}
+                    elif path == "/api/crm/party":   # remembers which Tally party this lead became
+                        l = next((x for x in CRM["leads"] if x["id"] == b.get("id")), None)
+                        if not l or not mine(l): return self._send(404, b"not found")
+                        l["party"] = str(b.get("party", ""))[:120]; l["log"].append({"at": now, "by": who, "text": "Party in books: " + l["party"]}); out = {"ok": True}
+                    elif path == "/api/crm/delete":
+                        if not boss: return self._send(403, b"Only the owner or accountant can delete a lead.")
+                        CRM["leads"] = [x for x in CRM["leads"] if x["id"] != b.get("id")]; out = {"ok": True}
+                    elif path == "/api/crm/quote":   # a quotation is frozen once made: change it by making a new one
+                        party = str(b.get("party", "")).strip()[:120]
+                        lines = [{"desc": str(x.get("desc", ""))[:160], "qty": _num(x.get("qty")), "unit": str(x.get("unit", ""))[:12], "rate": _num(x.get("rate")), "gst": _num(x.get("gst"), 0, 40)} for x in (b.get("lines") or [])[:60] if isinstance(x, dict) and str(x.get("desc", "")).strip()]
+                        if not party or not lines: return self._send(400, b"A quotation needs a name and at least one line.")
+                        l = next((x for x in CRM["leads"] if x["id"] == b.get("leadId")), None)
+                        if l and not mine(l): return self._send(403, b"This lead belongs to someone else.")
+                        tag = _fy_tag(day); n = CRM["qseq"].get(tag, 0) + 1; CRM["qseq"][tag] = n
+                        taxable = sum(round(x["qty"] * x["rate"], 2) for x in lines); gst = sum(round(x["qty"] * x["rate"] * x["gst"] / 100, 2) for x in lines)
+                        q = {"id": uuid.uuid4().hex[:10], "no": "Q/%s/%04d" % (tag, n), "date": day, "valid": _day(b.get("valid")), "party": party, "leadId": l["id"] if l else "", "lines": lines, "note": str(b.get("note", ""))[:400],
+                             "taxable": round(taxable, 2), "gstAmt": round(gst, 2), "total": round(taxable + gst, 2), "status": "Sent", "by": who, "at": now}
+                        CRM["quotes"].append(q)
+                        if l: l["log"].append({"at": now, "by": who, "text": "Quotation %s made for Rs %.2f" % (q["no"], q["total"])}); l["updated"] = now
+                        out = {"ok": True, "quote": q}
+                    elif path == "/api/crm/quote/status":
+                        x = next((y for y in CRM["quotes"] if y["id"] == b.get("id")), None)
+                        if not x: return self._send(404, b"not found")
+                        st = str(b.get("status", ""))
+                        if st not in ("Sent", "Accepted", "Rejected", "Converted"): return self._send(400, b"bad status")
+                        x["status"] = st; out = {"ok": True}
+                    else: return self._send(404, b"not found")
+                    save(CFILE, CRM)
+                return self._json_out(out)
+        if path.startswith("/api/hr"):
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            who = (qs.get("_who") or ["Owner"])[0][:60] or "Owner"; role = (qs.get("_role") or ["owner"])[0]
+            boss = role in ("owner", "accountant"); now = time.time(); day = time.strftime("%Y-%m-%d"); hm = time.strftime("%H:%M")
+            me = next((x for x in HR["staff"] if x.get("login") and x["login"].lower() == who.lower() and x.get("active", True)), None)
+            locked = lambda d: HR["locked"].get(d[:7], False)
+            if path == "/api/hr" and method == "GET":
+                with DLOCK:
+                    if boss: return self._json_out({"me": who, "boss": True, "day": day, "self": me, **{k: HR[k] for k in ("staff", "att", "leaves", "holidays", "advances", "locked", "settings")}})
+                    mid = me["id"] if me else ""
+                    att = {d: {mid: v[mid]} for d, v in HR["att"].items() if mid in v and d >= time.strftime("%Y-%m-%d", time.localtime(now - 70 * 86400))}
+                    st = HR["settings"]
+                    return self._json_out({"me": who, "boss": False, "day": day, "self": ({"id": me["id"], "name": me["name"]} if me else None), "staff": [], "att": att, "leaves": [x for x in HR["leaves"] if x.get("staff") == mid], "holidays": HR["holidays"], "advances": [], "locked": HR["locked"],
+                        "settings": {"site": st.get("site"), "radius": st.get("radius"), "needLoc": st.get("needLoc"), "weekOff": st.get("weekOff")}})
+            if method == "POST":
+                b = self._json_in() or {}
+                with DLOCK:
+                    out = {"ok": True}
+                    if path == "/api/hr/checkin":
+                        if not me: return self._send(400, b"You are not in the staff list. Ask the owner to add your login name against your staff entry.")
+                        st = HR["settings"]; lat = b.get("lat"); lng = b.get("lng"); dist = None; flag = False
+                        lat = float(lat) if isinstance(lat, (int, float)) else None; lng = float(lng) if isinstance(lng, (int, float)) else None
+                        if st.get("needLoc") and lat is None: return self._send(400, b"Location is needed to check in. Allow location for this site and try again.")
+                        if lat is not None and st.get("site"):
+                            dist = round(_km(lat, lng, st["site"]["lat"], st["site"]["lng"])); flag = dist > float(st.get("radius", 200))
+                            if flag and st.get("needLoc"): return self._send(400, ("You are about %d m from the site. Check in from the site." % dist).encode())
+                        if locked(day): return self._send(400, b"This month is closed.")
+                        rec = HR["att"].setdefault(day, {}).get(me["id"])
+                        if rec and rec.get("in") and not rec.get("out"): rec["out"] = hm; out["did"] = "out"
+                        elif rec and rec.get("out"): return self._send(400, b"You have already checked out today.")
+                        else:
+                            HR["att"][day][me["id"]] = {"st": "P", "in": hm, "out": "", "lat": lat, "lng": lng, "dist": dist, "flag": flag, "self": True}; out["did"] = "in"
+                    elif path == "/api/hr/leave":
+                        sid = str(b.get("staff", "")) if boss else (me["id"] if me else "")
+                        if not sid or not any(x["id"] == sid for x in HR["staff"]): return self._send(400, b"You are not in the staff list.")
+                        f, t = _day(b.get("from")), _day(b.get("to")) or _day(b.get("from"))
+                        if not f or t < f: return self._send(400, b"Pick the dates.")
+                        HR["leaves"].append({"id": uuid.uuid4().hex[:8], "staff": sid, "from": f, "to": t, "reason": str(b.get("reason", ""))[:160], "status": "approved" if boss else "pending", "at": now, "by": who})
+                        if boss: self._hr_apply(HR["leaves"][-1])
+                    elif not boss: return self._send(403, b"Only the owner or accountant can do this.")
+                    elif path == "/api/hr/leave/decide":
+                        lv = next((x for x in HR["leaves"] if x["id"] == b.get("id")), None)
+                        if not lv: return self._send(404, b"not found")
+                        lv["status"] = "approved" if b.get("ok") else "rejected"; lv["by"] = who
+                        if lv["status"] == "approved": self._hr_apply(lv)
+                    elif path == "/api/hr/staff":
+                        nm = str(b.get("name", "")).strip()[:80]
+                        if not nm: return self._send(400, b"Enter the name.")
+                        x = next((y for y in HR["staff"] if y["id"] == b.get("id")), None)
+                        if not x: x = {"id": uuid.uuid4().hex[:8], "created": now}; HR["staff"].append(x)
+                        x.update({"name": nm, "phone": str(b.get("phone", ""))[:20], "pay": "monthly" if b.get("pay") == "monthly" else "daily", "rate": _num(b.get("rate")), "login": str(b.get("login", ""))[:40], "ledger": str(b.get("ledger", ""))[:120], "active": bool(b.get("active", True))})
+                    elif path == "/api/hr/mark":
+                        d = _day(b.get("day"))
+                        if not d: return self._send(400, b"Pick the date.")
+                        if locked(d): return self._send(400, b"This month is closed. Open it again to change attendance.")
+                        for r in (b.get("rows") or [])[:300]:
+                            sid = str(r.get("id", "")); st = str(r.get("st", ""))
+                            if st not in ("P", "A", "H", "L", "W", ""): continue
+                            if not any(x["id"] == sid for x in HR["staff"]): continue
+                            rec = HR["att"].setdefault(d, {})
+                            if st == "": rec.pop(sid, None)
+                            else: old = rec.get(sid, {}); rec[sid] = {**old, "st": st, "ot": _num(r.get("ot"), 0, 24)}
+                    elif path == "/api/hr/holiday":
+                        d = _day(b.get("date"))
+                        if b.get("delete"): HR["holidays"] = [x for x in HR["holidays"] if x["date"] != d]
+                        elif d: HR["holidays"] = [x for x in HR["holidays"] if x["date"] != d] + [{"date": d, "name": str(b.get("name", "Holiday"))[:60]}]
+                    elif path == "/api/hr/advance":
+                        if b.get("delete"): HR["advances"] = [x for x in HR["advances"] if x["id"] != b.get("id")]
+                        else:
+                            d = _day(b.get("date")) or day; amt = _num(b.get("amount"))
+                            if not amt or not any(x["id"] == b.get("staff") for x in HR["staff"]): return self._send(400, b"Pick the person and the amount.")
+                            HR["advances"].append({"id": uuid.uuid4().hex[:8], "staff": b["staff"], "date": d, "amount": amt, "note": str(b.get("note", ""))[:120]})
+                    elif path == "/api/hr/lock":
+                        m = str(b.get("month", ""))[:7]
+                        if not re.fullmatch(r"\d{4}-\d\d", m): return self._send(400, b"bad month")
+                        if b.get("on"): HR["locked"][m] = True
+                        else: HR["locked"].pop(m, None)
+                    elif path == "/api/hr/settings":
+                        s2 = HR["settings"]
+                        if "site" in b: s2["site"] = ({"lat": float(b["site"]["lat"]), "lng": float(b["site"]["lng"])} if isinstance(b["site"], dict) else None)
+                        if "radius" in b: s2["radius"] = _num(b["radius"], 20, 5000)
+                        if "weekOff" in b: s2["weekOff"] = int(_num(b["weekOff"], -1, 6))
+                        if "needLoc" in b: s2["needLoc"] = bool(b["needLoc"])
+                        if "otMult" in b: s2["otMult"] = _num(b["otMult"], 1, 4)
+                        if "hours" in b: s2["hours"] = _num(b["hours"], 1, 24)
+                    else: return self._send(404, b"not found")
+                    save(HFILE, HR)
+                return self._json_out(out)
         if path == "/api/todos" and method == "GET":
             with DLOCK: return self._json_out(TODOS)
         if path.startswith("/api/todos/") and method == "POST":

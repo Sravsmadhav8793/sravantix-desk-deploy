@@ -23,6 +23,8 @@ class WA:
         with lock:
             db.execute("CREATE TABLE IF NOT EXISTS wa_log(id INTEGER PRIMARY KEY, ts REAL, user TEXT, phone TEXT, template TEXT, mode TEXT, status TEXT, wamid TEXT, error TEXT)")
             db.execute("CREATE TABLE IF NOT EXISTS wa_optout(phone TEXT PRIMARY KEY, ts REAL, via TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS wa_contacts(phone TEXT PRIMARY KEY, ledger TEXT)")
+        self.balance_lookup = None      # set by the server: ledger name -> closing balance (negative = debit) or None
 
     # ----- configuration -----
     def config(self):
@@ -111,6 +113,58 @@ class WA:
         except Exception as e:
             self._log(user, d, template, "live", "failed", "", type(e).__name__); return False, "Could not reach WhatsApp. Try again."
 
+    # ----- customers who may ask for their own balance by WhatsApp (the owner maps phone -> ledger) -----
+    def contacts(self):
+        with self.lock: return [{"phone": r[0], "ledger": r[1]} for r in self.db.execute("SELECT phone,ledger FROM wa_contacts ORDER BY ledger").fetchall()]
+    def set_contact(self, phone, ledger):
+        d, l = self.digits(phone), self.clean(ledger)[:120]
+        if not d or not l: return False
+        with self.lock: self.db.execute("INSERT OR REPLACE INTO wa_contacts(phone,ledger) VALUES(?,?)", (d, l))
+        return True
+    def del_contact(self, phone):
+        with self.lock: self.db.execute("DELETE FROM wa_contacts WHERE phone=?", (self.digits(phone),))
+
+    AUTO_CAP, AUTO_GAP = 100, 60
+    BAL_WORDS = {"BALANCE", "BAL", "OUTSTANDING", "DUE", "DUES", "MY BALANCE", "STATEMENT"}
+    HELP_WORDS = {"HI", "HELLO", "HELP", "MENU", "START"}
+
+    def _send_text(self, d, text, mode, c):
+        """A free-form reply inside the 24 hour window that opens when a customer writes to us."""
+        if mode == "test":
+            open(os.path.join(self.dir, "wa-test.log"), "a", encoding="utf-8").write("%s\t%s\tauto_reply\t%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), d, text))
+            self._log("auto", d, "auto_reply", "test", "test"); return True
+        url = "%s/%s/messages" % (str(c.get("api_base", "https://graph.facebook.com/v21.0")).rstrip("/"), str(c["phone_number_id"]).strip())
+        payload = {"messaging_product": "whatsapp", "to": d, "type": "text", "text": {"body": text[:900]}}
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST", headers={"Content-Type": "application/json", "Authorization": "Bearer " + str(c["token"]).strip()})
+        try:
+            r = json.loads(urllib.request.urlopen(req, timeout=20).read().decode() or "{}")
+            self._log("auto", d, "auto_reply", "live", "sent", ((r.get("messages") or [{}])[0]).get("id", "")); return True
+        except Exception as e:
+            self._log("auto", d, "auto_reply", "live", "failed", "", type(e).__name__); return False
+
+    def auto_reply(self, d, body):
+        """Answer a mapped customer's BALANCE or HELP. Anything else, or anyone not mapped, gets no reply."""
+        mode, c, _ = self.config()
+        if mode == "off" or c.get("auto_reply") is not True or self.opted_out(d): return
+        word = re.sub(r"[^A-Z ]", "", body.upper()).strip()
+        if word not in self.BAL_WORDS and word not in self.HELP_WORDS: return
+        with self.lock:
+            row = self.db.execute("SELECT ledger FROM wa_contacts WHERE phone=?", (d,)).fetchone()
+            recent = self.db.execute("SELECT 1 FROM wa_log WHERE ts>? AND phone=? AND template='auto_reply'", (time.time() - self.AUTO_GAP, self.mask(d))).fetchone()
+            today = self.db.execute("SELECT COUNT(*) FROM wa_log WHERE ts>? AND template='auto_reply'", (time.time() - 86400,)).fetchone()[0]
+        if not row or recent or today >= self.AUTO_CAP: return
+        biz = self.clean(c.get("business", "")) or "us"
+        if word in self.HELP_WORDS: text = "Hello. Reply BALANCE to get your balance with %s. Reply STOP to stop messages." % biz
+        else:
+            try: bal = self.balance_lookup(row[0]) if self.balance_lookup else None
+            except Exception: bal = None
+            if bal is None: text = "We could not read your balance just now. Please contact %s." % biz
+            else:
+                amt = "{:,.2f}".format(abs(bal))
+                text = ("As per our books, you owe %s Rs. %s." % (biz, amt)) if bal < -0.005 else ("As per our books, %s owes you Rs. %s." % (biz, amt)) if bal > 0.005 else "As per our books, your balance with %s is nil." % biz
+                text += " Reply STOP to stop messages."
+        self._send_text(d, text, mode, c)
+
     # ----- webhook from Meta: delivery status and STOP replies -----
     def verify_hook(self, query):
         mode, c, _ = self.config()
@@ -131,6 +185,7 @@ class WA:
                 for m in v.get("messages", []) or []:
                     body = self.clean(((m.get("text") or {}).get("body") or m.get("button", {}).get("text", ""))).upper()
                     if body in STOP_WORDS and m.get("from"): self.optout(re.sub(r"\D", "", m["from"]), "reply")
+                    elif m.get("from") and body: threading.Thread(target=self.auto_reply, args=(re.sub(r"\D", "", m["from"]), body), daemon=True).start()
                 for s in v.get("statuses", []) or []:
                     st = s.get("status")
                     if st in ("delivered", "read", "failed") and s.get("id"):

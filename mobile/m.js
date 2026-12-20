@@ -9,6 +9,7 @@
   const S = { cfg: Object.assign({}, window.Entries.DEFAULTS, (() => { try { return JSON.parse(localStorage.getItem("adm_cfg") || "{}"); } catch { return {}; } })()), pin: ls.get("adm_pin", ""), type: "Payment", company: ls.get("adm_company", ""), ledgers: [], set: new Set(), banks: [], pending: null,
     prof: ls.get("adm_prof", {}), cloud: false, role: ls.get("adm_role", ""), user: ls.get("adm_user", ""), dry: ls.get("adm_dry", true), log: ls.get("adm_log", []), localRefs: ls.get("adm_refs", {}) };
 
+  const AD = window.AD = { loaders: {}, hooks: [] };   // the bridge the extra screens in ext.js use
   /* ---------- transport (through the PC relay) ---------- */
   class Offline extends Error {}
   class Timeout extends Offline {}
@@ -78,7 +79,7 @@
     const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } });
     if (r.ok) boot(); else $("#gateMsg").textContent = r.status === 429 ? "Too many tries. Wait a minute." : "Wrong PIN.";
   };
-  const ROLE_TABS = { viewer: ["entry", "catalog", "collect", "field", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["dev", "team", "connect", "setup"], owner: [] };
+  const ROLE_TABS = { viewer: ["entry", "catalog", "collect", "field", "crm", "hr", "lmatch", "guard", "ai", "cap", "einv", "mfg", "dapp", "invest", "integ", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["lmatch", "guard", "ai", "einv", "dapp", "invest", "integ", "dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["invest", "integ", "dev", "team", "connect", "setup"], owner: [] };
   function applyRole() { applyRole0(); applyAddons(); }
   function applyRole0() {
     if (!S.cloud) return;
@@ -344,7 +345,7 @@
   const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open("adm", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const idbPut = async (k, v) => { try { const db = await idbOpen(); db.transaction("kv", "readwrite").objectStore("kv").put(v, k); } catch {} };
   const idbGet = async (k) => { try { const db = await idbOpen(); return await new Promise((res) => { const q = db.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch { return null; } };
-  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items", "catalog", "collect", "field"];
+  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items", "catalog", "collect", "field", "fin", "lmatch", "guard", "crm", "hr", "ai", "einv", "cap", "integ"];
   function refreshLive() { if (DATA_VIEWS.includes(D.view) && D.ledgers && D.view !== "items" && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && D.view !== "overview")) { try { rerender(true); } catch {} } }
   /* Gentle loading: Tally gets one month at a time and a short rest after each slow answer, so a big company is never asked for months of vouchers in one go. */
   const BADK = () => "adm_badweeks:" + S.company;
@@ -553,7 +554,7 @@
     const chips = `<div class="range"><button data-dtype="" class="${!D.dtype ? "on" : ""}">All ${base.length}</button>${types.map((k) => `<button data-dtype="${h(k)}" class="${D.dtype === k ? "on" : ""}">${h(k)} ${cnt[k]}</button>`).join("")}</div>`;
     const [f, t] = rangeOf(D.range), shown = rows.slice(0, 200);
     const tl = (n, v, c) => `<div class="dbtile ${c}"><small>${n}</small><b>${v}</b></div>`;
-    const body = shown.map((r) => `<div class="dbrow${r.party ? " tap" : ""}" ${r.party ? `data-led="${h(r.party)}"` : ""}><div class="dbtop"><span class="tb ${TCLS[r.type] || ""}">${h(r.type)}</span><span class="dbno">${h(r.number ? "#" + r.number : "")}</span><span class="dbdate">${h(dmy(r.date))}</span></div><div class="dbmain"><div><b>${h(r.party || "(no party)")}</b><small>${h([r.reference, (r.narration || "").slice(0, 80)].filter(Boolean).join(" · "))}</small></div><div class="dbamt">${money(r.amount)}</div></div></div>`).join("");
+    const body = shown.map((r) => `<div class="dbrow${r.party ? " tap" : ""}" ${r.party ? `data-led="${h(r.party)}"` : ""}><div class="dbtop"><span class="tb ${TCLS[r.type] || ""}">${h(r.type)}</span><span class="dbno">${h(r.number ? "#" + r.number : "")}</span><span class="dbdate">${h(dmy(r.date))}</span><a class="vlink" data-vch="${h(r.date + "|" + r.type + "|" + r.number)}">View</a></div><div class="dbmain"><div><b>${h(r.party || "(no party)")}</b><small>${h([r.reference, (r.narration || "").slice(0, 80)].filter(Boolean).join(" · "))}</small></div><div class="dbamt">${money(r.amount)}</div></div></div>`).join("");
     return `${stamp()}<h3 style="font-size:20px;color:var(--tx);margin:6px 0 2px">Day Book</h3><div class="dim">All vouchers for the dates you pick. Tap one to open that party.</div>
     <div class="exb"><button data-csv="daybook" class="btn" type="button">Excel</button><button data-print="1" class="btn" type="button">PDF</button></div>
     <input id="dbq" placeholder="Search party, bill no., ref or narration" value="${h(D.q)}">${rangeBar(D.range)}<div class="dim">${h(dmy(f))} to ${h(dmy(t))}</div>${chips}
@@ -603,8 +604,9 @@
     <div class="exb"><button data-csv="statement" class="btn" type="button">Excel</button><button data-print="1" class="btn" type="button">PDF</button></div>${limCard}
     <div class="card" style="padding:12px"><div class="dim" style="margin:0 0 6px">Statement period · ${h(x.from < "1000" ? "all loaded months" : dmy(x.from) + " to " + dmy(x.to))}</div>${per}</div>
     <div class="card" style="padding:12px"><div class="hrow"><span>${label}<small>${bills.length} bills</small></span><b>${money(kind === "creditor" || kind === "debtor" ? billSum : tot.debit)}</b></div><div class="hrow"><span>Total debit</span><b class="dr-c">${money(tot.debit)}</b></div><div class="hrow"><span>Total credit</span><b class="cr-c">${money(tot.credit)}</b></div></div>
+    ${AD.stExtra ? AD.stExtra(name, x, kind) : ""}
     <input id="sq" placeholder="Search bill no., type or particulars" value="${h(D.sq || "")}">
-    <div class="card dbcard"><div class="strow op"><span>Opening balance</span><b>${money(st.opening)} ${drcr(st.opening)}</b></div>${lines.map((l) => `<div class="strow"><div class="stl"><div class="stt"><span class="tb ${TCLS[l.type] || ""}">${h(l.type)}</span><span class="dbno">${h(l.number ? "#" + l.number : "")}</span><span class="dbdate">${h(dmy(l.date))}</span></div><div class="stn">${h((l.narration || "").slice(0, 120))}</div></div><div class="str"><b class="${l.debit ? "dr-c" : "cr-c"}">${money(l.debit || l.credit)} ${l.debit ? "Dr" : "Cr"}</b><small>${money(l.balance)} ${drcr(l.balance)}</small></div></div>`).join("") || '<div class="rw"><div class="hint">No entries in this period.</div></div>'}<div class="strow op"><span>Closing balance</span><b>${money(st.closing)} ${drcr(st.closing)}</b></div></div>
+    <div class="card dbcard"><div class="strow op"><span>Opening balance</span><b>${money(st.opening)} ${drcr(st.opening)}</b></div>${lines.map((l) => `<div class="strow"><div class="stl"><div class="stt"><span class="tb ${TCLS[l.type] || ""}">${h(l.type)}</span><span class="dbno">${h(l.number ? "#" + l.number : "")}</span><span class="dbdate">${h(dmy(l.date))}</span><a class="vlink" data-vch="${h(l.date + "|" + l.type + "|" + l.number)}">View</a></div><div class="stn">${h((l.narration || "").slice(0, 120))}</div></div><div class="str"><b class="${l.debit ? "dr-c" : "cr-c"}">${money(l.debit || l.credit)} ${l.debit ? "Dr" : "Cr"}</b><small>${money(l.balance)} ${drcr(l.balance)}</small></div></div>`).join("") || '<div class="rw"><div class="hint">No entries in this period.</div></div>'}<div class="strow op"><span>Closing balance</span><b>${money(st.closing)} ${drcr(st.closing)}</b></div></div>
     <div class="dim" style="text-align:center">${asc.length} entries${asc.length > 300 ? ", showing the first 300. Use Excel for all." : ""}</div>`;
   }
 
@@ -1649,7 +1651,7 @@
     if (v === "inbox") { try { PH.msg = ""; await loadInbox(); el.innerHTML = vInbox(); banner(""); wireInbox(); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "activity" || v === "todo") { try { if (v === "todo") await loadTodos(); else await refreshQueue(); el.innerHTML = VIEWS[v](); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
     try { await loadData(false, true); if (v === "items" || v === "catalog") await loadStock();
-    if (v === "field") { try { await loadField(); } catch (e) { FF.err = e.message; } } if (v === "gst") await gstLoad(); if (v === "reminders") await waLoad(); el.innerHTML = VIEWS[v](); banner("");
+    if (v === "field") { try { await loadField(); } catch (e) { FF.err = e.message; } } if (v === "gst") await gstLoad(); if (v === "reminders") await waLoad(); if (AD.loaders[v]) await AD.loaders[v](); el.innerHTML = VIEWS[v](); banner("");
       if (v === "overview" && !D.stock) loadStock().then(() => { if (D.view === "overview") rerender(); }).catch(() => {}); }
     catch (e) { el.innerHTML = ""; banner(e.message, "bad"); }
   }
@@ -2093,7 +2095,7 @@
 
   /* icons on the bottom tabs */
   (function () {
-    const P = { field: "M12 21s7-5.3 7-11a7 7 0 10-14 0c0 5.7 7 11 7 11zM12 12a2 2 0 100-4 2 2 0 000 4z", collect: "M3 6h18v12H3zM3 10h18M7 15h4", catalog: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", payrun: "M3 7h18v10H3V7zM3 11h18M7 15h3", gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
+    const P = { ai: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z", cap: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 100-8 4 4 0 000 8z", einv: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6", mfg: "M3 21V10l6 3V10l6 3V6h6v15zM7 17h2M13 17h2", dapp: "M4 7h13l3 4v6h-2M4 7v10h3M7 19a2 2 0 100-4 2 2 0 000 4zM16 19a2 2 0 100-4 2 2 0 000 4z", invest: "M4 19h16M6 16V9M11 16V5M16 16v-4M21 16V8", integ: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0zM12 17v4", fin: "M4 20V8M10 20V4M16 20v-9M22 20H2", lmatch: "M7 7h10M7 12h10M7 17h6M3 5l2 2-2 2M21 15l-2 2 2 2", guard: "M12 3l8 3v6c0 4.5-3.3 8-8 9-4.7-1-8-4.5-8-9V6l8-3zM9 12l2 2 4-4", crm: "M4 5h16v10H9l-5 4V5zM8 9h8M8 12h5", hr: "M8 7a3 3 0 106 0 3 3 0 00-6 0M3 20a6 6 0 0112 0M17 8l2 2 3-3M16 20h5", field: "M12 21s7-5.3 7-11a7 7 0 10-14 0c0 5.7 7 11 7 11zM12 12a2 2 0 100-4 2 2 0 000 4z", collect: "M3 6h18v12H3zM3 10h18M7 15h4", catalog: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", payrun: "M3 7h18v10H3V7zM3 11h18M7 15h3", gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
     document.querySelectorAll("#tabs button").forEach((b) => { const d = P[b.dataset.v]; if (!d) return; b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg><span>${b.textContent}</span>`; });
   })();
 
@@ -2104,6 +2106,12 @@
     b.onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; ls.set("adm_theme", t); paint(); };
     paint();
   })();
+  Object.assign(AD, { $, h, ls, S, D, C, R, Q, VIEWS, ROLE_TABS, DATA_VIEWS, api, apiJ, banner, rerender, showView, loadData, loadStock, stamp, rowsHtml, money, lakh, today, dmy, dLong, MN, coName, addonOn, getPos, mapsUrl, biz, rangeOf, avIni, avHue,
+    saveFile(name, blob) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); },
+    csv(name, head, rows) { AD.saveFile(name + "-" + today() + ".csv", new Blob(["\ufeff" + R.csv(head, rows)], { type: "text/csv;charset=utf-8" })); },
+    queue: async (type, meta, xml) => { meta = Object.assign({ type, company: S.company }, meta); if (S.dry) { S.log.unshift(Object.assign({ t: new Date().toISOString(), status: "dry" }, meta)); ls.set("adm_log", S.log.slice(0, 60)); return { dry: true }; } return apiJ("/api/queue", { meta, xml }); },
+    loadXlsx, stLines, queueRefresh: refreshQueue });
+
 })();
 
 /* ---- pickers: replaces the plain browser select and datalist with searchable menus (phone: bottom sheet) ---- */
@@ -2230,7 +2238,7 @@
 
 /* ---- Overview quick-launch hub (built from the visible navigation, so it follows roles and add-ons) ---- */
 (() => {
-  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", catalog: "Money", collect: "Money", field: "Money", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
+  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", catalog: "Money", collect: "Money", field: "Money", fin: "Insights", lmatch: "Money", guard: "Insights", crm: "Money", hr: "Money", ai: "Insights", cap: "Money", einv: "Money", mfg: "Money", dapp: "Money", invest: "Insights", integ: "Setup", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
   const TONE = { Money: "t1", Insights: "t2", Setup: "t3" };
   const SV = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const FB = { dev: SV('<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>'), todo: SV('<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'), rules: SV('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'), setup: SV('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3h0a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5h0a1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8v0a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>') };

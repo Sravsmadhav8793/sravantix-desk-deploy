@@ -12,7 +12,7 @@ First start creates the owner. Set AD_OWNER_USER and AD_OWNER_PASS, or a one-tim
 Put it behind HTTPS (see README.md). Environment: AD_PORT, AD_DATA, AD_AGENT_KEY, AD_TRUST_PROXY=1.
 """
 import base64, hashlib, hmac, http.server, json, os, queue, re, secrets, socketserver, sqlite3, sys, threading, time, uuid
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlencode
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -42,11 +42,17 @@ with DBL:
     try: DB.execute("ALTER TABLE users ADD COLUMN email TEXT")
     except sqlite3.OperationalError: pass
     DB.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)")
+    DB.execute("CREATE TABLE IF NOT EXISTS shares(token TEXT PRIMARY KEY, company TEXT, party TEXT, created REAL, exp REAL, by TEXT, data TEXT, views INTEGER DEFAULT 0, revoked INTEGER DEFAULT 0)")
     DB.execute("CREATE TABLE IF NOT EXISTS otp(th TEXT PRIMARY KEY, phone TEXT, h TEXT, salt TEXT, exp REAL, tries INTEGER DEFAULT 0, last REAL DEFAULT 0, cnt INTEGER DEFAULT 0, win REAL DEFAULT 0)")
 
 sys.path.insert(0, HERE)
 import wa as _wa
 WAC = _wa.WA(DATA, DB, DBL)
+def _wa_bal(name):   # one small read from the PC: the closing balance of one ledger
+    code, ct, data = forward("GET", "/api/wa/balance?" + urlencode({"name": name, "_who": "whatsapp", "_role": "accountant"}), "", b"", 40)
+    if code != 200: return None
+    return json.loads(data.decode("utf-8")).get("closing")
+WAC.balance_lookup = _wa_bal
 
 # ----- phone codes (OTP). Off unless an SMS sender is configured: AD_SMS_PROVIDER = twilio | webhook | test -----
 SMS = (os.environ.get("AD_SMS_PROVIDER") or "").strip().lower()
@@ -147,7 +153,7 @@ def pc_online(): return time.time() - AGENT["seen"] < 45
 
 def who_path(raw, me):
     """Field-force calls carry who is asking, set here from the signed-in account (never taken from the client)."""
-    if not raw.startswith("/api/field"): return raw
+    if not raw.startswith(("/api/field", "/api/crm", "/api/hr", "/api/int", "/api/ai/", "/api/call/", "/api/store/", "/api/wa/balance", "/api/invest/nav")): return raw
     from urllib.parse import urlsplit, parse_qsl, urlencode
     u = urlsplit(raw); qs = [(k, v) for k, v in parse_qsl(u.query) if k not in ("_who", "_role")]
     qs += [("_who", me["name"]), ("_role", me["role"])]
@@ -173,12 +179,52 @@ def verdict(role, method, path, body):
         return "ok"
     if method == "GET":
         if path.startswith("/api/inbox") and rank < 1: return "Not allowed for viewers."
+        if path.startswith(("/api/int", "/api/call/", "/api/wa/balance")) and rank < 2: return "Only the owner or an accountant can see this."
+        if path.startswith("/api/invest") and rank < 3: return "Owner only."
+        m = re.match(r"/api/store/(\w+)", path)
+        if m: return "ok" if rank >= {"mfg": 1, "invest": 3, "zs": 2}.get(m.group(1), 3) else "Not allowed for your role."
         return "ok"
     if path == "/api/queue": return "hold" if rank == 1 else ("ok" if rank >= 2 else "Viewers cannot post entries.")
     if path in ("/api/queue/cancel", "/api/queue/retry"): return "ok" if rank >= 2 else "Only an accountant can do this."
-    if path.startswith("/api/field/"): return "ok" if rank >= 1 else "Not allowed for viewers."
+    if path.startswith(("/api/field/", "/api/crm/", "/api/hr/")): return "ok" if rank >= 1 else "Not allowed for viewers."
+    if path == "/api/int/save": return "ok" if rank >= 3 else "Only the owner can change these keys."
+    if path in ("/api/ai/chat", "/api/call/remind"): return "ok" if rank >= 2 else "Only the owner or an accountant can do this."
+    if path == "/api/ai/extract": return "ok" if rank >= 1 else "Not allowed for viewers."
+    m = re.fullmatch(r"/api/store/(\w+)/save", path)
+    if m: return "ok" if rank >= {"mfg": 1, "invest": 3, "zs": 2}.get(m.group(1), 3) else "Not allowed for your role."
     if path.startswith("/api/todos/") or path in ("/api/inbox/mark", "/api/inbox/upload"): return "ok" if rank >= 1 else "Not allowed for viewers."
     return "Not allowed."
+
+
+def share_clean(sn):
+    """A statement snapshot sent from the phone: keep only the fields we print, with sane sizes."""
+    if not isinstance(sn, dict): return None
+    def f(v, n=120): return str(v if v is not None else "")[:n]
+    def m(v):
+        try: return round(float(v), 2)
+        except Exception: return 0.0
+    lines = []
+    for x in (sn.get("lines") or [])[:800]:
+        if isinstance(x, dict): lines.append({"date": f(x.get("date"), 10), "type": f(x.get("type"), 30), "no": f(x.get("no"), 40), "narr": f(x.get("narr"), 160), "dr": m(x.get("dr")), "cr": m(x.get("cr")), "bal": m(x.get("bal"))})
+    return {"business": f(sn.get("business"), 120), "party": f(sn.get("party"), 120), "from": f(sn.get("from"), 10), "to": f(sn.get("to"), 10), "asOf": f(sn.get("asOf"), 40), "opening": m(sn.get("opening")), "closing": m(sn.get("closing")), "phone": f(sn.get("phone"), 20), "upi": f(sn.get("upi"), 60), "lines": lines}
+def share_html(d):
+    import html as H
+    e = lambda v: H.escape(str(v), quote=True)
+    inr = lambda v: "{:,.2f}".format(abs(v))
+    side = lambda v: ("Dr" if v < 0 else "Cr") if abs(v) > 0.004 else ""
+    rows = "".join("<tr><td>%s</td><td>%s%s</td><td class=n>%s</td><td class=n>%s</td><td class=n>%s %s</td></tr>" % (e(l["date"][8:10] + "/" + l["date"][5:7] + "/" + l["date"][2:4] if len(l["date"]) == 10 else l["date"]), e(l["type"]), (" " + e(l["no"])) if l["no"] else "", inr(l["dr"]) if l["dr"] else "", inr(l["cr"]) if l["cr"] else "", inr(l["bal"]), side(l["bal"])) for l in d["lines"])
+    pay = ("<p>Pay by UPI: <b>%s</b></p>" % e(d["upi"])) if d.get("upi") else ""
+    ph = ("<p>Questions? Call <b>%s</b></p>" % e(d["phone"])) if d.get("phone") else ""
+    return ("<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=robots content='noindex,nofollow'><title>Statement of account</title>"
+        "<style>body{font:15px system-ui,Segoe UI,Roboto,sans-serif;margin:0;background:#f4f6f8;color:#14202b}main{max-width:760px;margin:0 auto;padding:18px}h1{font-size:20px;margin:0}h2{font-size:15px;margin:2px 0 14px;color:#4a5a68;font-weight:500}"
+        ".box{background:#fff;border-radius:12px;padding:14px 16px;margin-bottom:12px;box-shadow:0 1px 3px #0001}table{width:100%%;border-collapse:collapse;font-size:13.5px}th{text-align:left;color:#4a5a68;font-weight:600;border-bottom:1px solid #dde3e8;padding:6px 4px}td{padding:6px 4px;border-bottom:1px solid #eef1f4;vertical-align:top}.n{text-align:right;white-space:nowrap}"
+        ".big{font-size:22px;font-weight:700}.dim{color:#6b7a88;font-size:12.5px}button{padding:9px 14px;border:0;border-radius:8px;background:#1b5fa8;color:#fff;font-size:14px}@media print{button{display:none}body{background:#fff}}</style></head><body><main>"
+        "<div class=box><h1>%s</h1><h2>Statement of account for %s</h2><div class=dim>%s to %s &middot; prepared %s</div></div>"
+        "<div class=box><div class=dim>Closing balance</div><div class=big>&#8377;%s %s</div>%s%s</div>"
+        "<div class=box><table><thead><tr><th>Date</th><th>Particulars</th><th class=n>Debit</th><th class=n>Credit</th><th class=n>Balance</th></tr></thead><tbody>"
+        "<tr><td></td><td><i>Opening balance</i></td><td></td><td></td><td class=n>%s %s</td></tr>%s</tbody></table></div>"
+        "<p class=dim>This statement was made from the business's books on the date shown. If anything looks different from your records, tell the business and they will check. This page can stop working after some time.</p>"
+        "<button onclick='window.print()'>Print or save as PDF</button></main></body></html>") % (e(d["business"] or "Statement"), e(d["party"]), e(d["from"]), e(d["to"]), e(d["asOf"]), inr(d["closing"]), side(d["closing"]), pay, ph, inr(d["opening"]), side(d["opening"]), rows)
 
 STATIC = {
     "/welcome": ("mobile/welcome.html", "text/html; charset=utf-8"),
@@ -195,6 +241,7 @@ STATIC = {
     "/learn.js": ("mobile/learn.js", "application/javascript; charset=utf-8"),
     "/payrun.js": ("mobile/payrun.js", "application/javascript; charset=utf-8"),
     "/voice.js": ("mobile/voice.js", "application/javascript; charset=utf-8"),
+    "/fin.js": ("mobile/fin.js", "application/javascript; charset=utf-8"), "/ops.js": ("mobile/ops.js", "application/javascript; charset=utf-8"), "/ext.js": ("mobile/ext.js", "application/javascript; charset=utf-8"), "/ext2.js": ("mobile/ext2.js", "application/javascript; charset=utf-8"), "/gstdoc.js": ("mobile/gstdoc.js", "application/javascript; charset=utf-8"),
     "/docs.js": ("mobile/docs.js", "application/javascript; charset=utf-8"), "/sw.js": ("mobile/sw.js", "application/javascript; charset=utf-8"),
     "/icon192.png": ("icons/icon192.png", "image/png"), "/icon512.png": ("icons/icon512.png", "image/png"),
     "/icon192-maskable.png": ("icons/icon192-maskable.png", "image/png"), "/icon512-maskable.png": ("icons/icon512-maskable.png", "image/png"), "/apple-touch-icon.png": ("icons/apple-touch-icon.png", "image/png"),
@@ -250,6 +297,12 @@ class H(http.server.BaseHTTPRequestHandler):
             except OSError: return self._send(404, b"missing file")
         lib = lib_file(path, ROOT)
         if lib: return self._send(200, open(lib[0], "rb").read(), lib[1], "public, max-age=604800")
+        mm = re.fullmatch(r"/s/([A-Za-z0-9_-]{16,48})", path)
+        if mm:   # customer statement link: no sign-in, the link itself is the key
+            r = q("SELECT data,exp,revoked FROM shares WHERE token=?", (mm.group(1),), one=True)
+            if not r or r[2] or r[1] < time.time(): return self._send(404, "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><body style='font:16px system-ui;padding:30px'>This link has expired or was withdrawn. Please ask the business for a new one.</body>".encode(), "text/html; charset=utf-8")
+            q("UPDATE shares SET views=views+1 WHERE token=?", (mm.group(1),))
+            return self._send(200, share_html(json.loads(r[0])).encode("utf-8"), "text/html; charset=utf-8")
         if path == "/api/mode": return self._json({"mode": "cloud", "google": google_id()})
         if path == "/hooks/whatsapp":   # Meta checks this address once when the webhook is set up
             from urllib.parse import parse_qsl
@@ -269,11 +322,17 @@ class H(http.server.BaseHTTPRequestHandler):
         if not me: return self._send(401, b"Please sign in.")
         if path == "/api/ping": return self._json({"user": me["name"], "role": me["role"], "pc": pc_online()})
         if path == "/api/me": return self._json(me)
+        if path == "/api/wa/contacts":
+            if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only the owner or an accountant can see this.")
+            return self._json(WAC.contacts())
         if path == "/api/wa/status":
             if me["role"] == "viewer": return self._send(403, b"Not allowed for viewers.")
             out = WAC.status()
             if me["role"] in ("owner", "accountant"): out["recent"] = WAC.recent(30)
             return self._json(out)
+        if path == "/api/share":
+            if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only an accountant can see statement links.")
+            return self._json([{"token": r[0], "party": r[1], "company": r[2], "created": r[3], "exp": r[4], "by": r[5], "views": r[6], "revoked": bool(r[7])} for r in q("SELECT token,party,company,created,exp,by,views,revoked FROM shares ORDER BY created DESC LIMIT 60")])
         if path == "/api/profile":   # business type, add-ons, own GSTIN, TDS defaults, bank rules: shared by everyone who signs in
             r = q("SELECT v FROM settings WHERE k='profile'", one=True)
             try: return self._json(json.loads(r[0]) if r else {})
@@ -465,6 +524,15 @@ class H(http.server.BaseHTTPRequestHandler):
             ok, msg = WAC.send(me["name"], b.get("to"), str(b.get("template", "")), b.get("params"), str(b.get("lang", "en")))
             audit(me["name"], me["role"], ip, "whatsapp " + ("sent" if ok else "refused"), "%s %s" % (b.get("template", ""), WAC.mask(WAC.digits(b.get("to")))))
             return self._json({"ok": ok, "message": msg}, 200 if ok else 400)
+        if path == "/api/wa/contact":   # which customer phone may ask for which ledger's balance
+            if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only the owner or an accountant can do this.")
+            b = self._jin() or {}
+            if b.get("delete"): WAC.del_contact(b.get("phone")); ok = True
+            else:
+                if b.get("consent") is not True: return self._send(400, b"Tick that this customer agreed to receive WhatsApp messages.")
+                ok = WAC.set_contact(b.get("phone"), b.get("ledger"))
+            audit(me["name"], me["role"], ip, "whatsapp contact " + ("removed" if b.get("delete") else "saved"), WAC.mask(WAC.digits(b.get("phone"))))
+            return self._json({"ok": ok}, 200 if ok else 400)
         if path == "/api/wa/again":   # the owner records that a customer asked to receive messages again
             if me["role"] != "owner": return self._send(403, b"Owner only.")
             b = self._jin() or {}; d = WAC.digits(b.get("to"))
@@ -524,6 +592,16 @@ class H(http.server.BaseHTTPRequestHandler):
             qid = json.loads(data.decode()).get("id", "")
             q("UPDATE approvals SET status='approved',decided_by=?,decided_at=?,qid=? WHERE id=?", (me["name"], time.time(), qid, r[0]))
             audit(me["name"], me["role"], ip, "approved", "%s %s %s by %s" % (meta.get("type"), meta.get("party"), meta.get("amount"), r[4])); return self._json({"ok": True, "id": qid})
+        if path == "/api/share/create":
+            if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only an accountant can make a statement link.")
+            b = self._jin() or {}; d = share_clean(b.get("snapshot"))
+            if not d or not d["party"] or not d["lines"] and not d["closing"]: return self._send(400, b"Nothing to share.")
+            days = max(1, min(90, int(b.get("days") or 30))); tok = secrets.token_urlsafe(18); now = time.time()
+            q("INSERT INTO shares(token,company,party,created,exp,by,data) VALUES(?,?,?,?,?,?,?)", (tok, str(b.get("company", ""))[:120], d["party"], now, now + days * 86400, me["name"], json.dumps(d, ensure_ascii=False)))
+            audit(me["name"], me["role"], ip, "statement link made", "%s, %d days" % (d["party"], days)); return self._json({"ok": True, "path": "/s/" + tok, "exp": now + days * 86400})
+        if path == "/api/share/revoke":
+            if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only an accountant can do this.")
+            b = self._jin() or {}; q("UPDATE shares SET revoked=1 WHERE token=?", (str(b.get("token", "")),)); audit(me["name"], me["role"], ip, "statement link withdrawn", ""); return self._json({"ok": True})
         # everything else goes to the PC
         is_up = path == "/api/inbox/upload"
         body = self._body(MAX_UPLOAD if is_up else MAX_JSON)

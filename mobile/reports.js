@@ -45,7 +45,7 @@
   }
   function buildLedgers(bal, groups) {
     const chain = groupChain(groups || []);
-    let rows = bal.map((l) => ({ name: l.name, parent: l.parent, opening: l.opening, closing: l.closing, kind: kindOf(chain(l.parent).length ? chain(l.parent) : [l.parent]), nature: natureOf(chain(l.parent).length ? chain(l.parent) : [l.parent]) }));
+    let rows = bal.map((l) => ({ name: l.name, parent: l.parent, prim: (chain(l.parent).filter((n) => n && !/primary/i.test(n)).slice(-1)[0] || ""), opening: l.opening, closing: l.closing, kind: kindOf(chain(l.parent).length ? chain(l.parent) : [l.parent]), nature: natureOf(chain(l.parent).length ? chain(l.parent) : [l.parent]) }));
     const flip = detectFlip(rows);
     if (flip) rows = rows.map((r) => ({ ...r, opening: -r.opening, closing: -r.closing }));
     return { rows, flipped: flip };
