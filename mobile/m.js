@@ -1362,11 +1362,12 @@
       <button class="btn primary" style="width:100%;margin-top:8px" data-ff="order" data-n="${h(open.party)}" data-id="${h(open.id)}" type="button">Take order</button>
       <div class="row2" style="margin-top:8px"><button class="btn" data-ff="payform" data-n="${h(open.party)}" type="button">Collect payment</button><button class="btn" data-ff="out" data-id="${h(open.id)}" data-r="no order" type="button">No order</button></div>
       <button class="btn" style="width:100%;margin-top:8px" data-ff="out" data-id="${h(open.id)}" data-r="left" type="button">Check out</button></div>` : "";
-    const payForm = FF.fm === "pay" ? `<div class="card" style="padding:12px;border:2px solid var(--acc)"><b>Collect payment · ${h(FF.fp)}</b><div class="row2"><label>Amount ₹<input id="ffamt" inputmode="decimal" value="${Math.round(due(FF.fp))}"></label><label>Mode<select id="ffmode"><option>Cash</option><option>UPI</option><option>Cheque</option><option>Bank transfer</option></select></label></div><label>Note<input id="ffnote" placeholder="Cheque no., UTR, who paid"></label><div class="row2" style="margin-top:8px"><button class="btn" data-ff="paycancel" type="button">Cancel</button><button class="btn primary" data-ff="paysave" type="button">Save</button></div><div class="hint">This records what you collected. The accountant posts the receipt in Tally.</div></div>` : "";
+    const payForm = FF.fm === "pay" ? `<div class="card" style="padding:12px;border:2px solid var(--acc)"><b>Collect payment · ${h(FF.fp)}</b><div class="row2"><label>Amount ₹<input id="ffamt" inputmode="decimal" value="${Math.round(due(FF.fp))}"></label><label>Mode<select id="ffmode"><option>Cash</option><option>UPI</option><option>Cheque</option><option>Bank transfer</option></select></label></div><label>Note<input id="ffnote" placeholder="Cheque no., UTR, who paid"></label><label class="chk"><input type="checkbox" id="ffpost" checked> Post a Receipt to Tally</label><label>Deposit to<select id="ffbank">${(D.ledgers ? D.ledgers.rows : []).filter((r) => r.kind === "cash").map((r) => `<option ${/cash/i.test(r.name) ? "selected" : ""}>${h(r.name)}</option>`).join("")}</select></label><div class="row2" style="margin-top:8px"><button class="btn" data-ff="paycancel" type="button">Cancel</button><button class="btn primary" data-ff="paysave" type="button">Save</button></div><div class="hint">${S.role === "staff" ? "The receipt waits for your owner's OK before it reaches Tally." : "The receipt goes to Tally through the queue."} Pick the bank ledger for UPI, cheque or transfer.</div></div>` : "";
     return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">My Day</h3><div class="dim">${h(new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }))} · ${h(f.me)}</div>
     <div class="kpis"><div class="kpi"><small>Shops visited</small><b>${my.length}</b></div><div class="kpi"><small>Orders today</small><b>${ords.length}</b><small>${money(ordSum)}</small></div><div class="kpi"><small>Collected today</small><b>${money(todayCol)}</b></div><div class="kpi"><small>Cash with you</small><b class="${withMe ? "dr-c" : ""}">${money(withMe)}</b></div></div>
     ${cur}${payForm}
     <div class="card" style="padding:12px"><b>What are you doing now?</b><div class="range" style="margin-top:8px">${["On the road", "Lunch", "Hotel", "At a shop"].map((s) => `<button data-ff="status" data-s="${s}" class="${st === s ? "on" : ""}">${st === s ? "✓ " : ""}${s}</button>`).join("")}</div><div class="hint">Your owner sees this on Team Today. Your location is not sent.</div></div>
+    ${cash.filter((c) => c.day === td).length ? `<h3>Collected today</h3><div class="card">${cash.filter((c) => c.day === td).slice().reverse().map((c) => `<div class="rw"><div><b>${h(c.party)}</b><small>${h(c.mode)}${c.ref ? " · " + h(c.ref) : ""}${c.receipt ? " · receipt " + h(c.receipt) : " · no receipt posted"}</small></div><div class="r"><b>${money(c.amount)}</b></div></div>`).join("")}</div>` : ""}
     ${withMe ? `<div class="card" style="padding:12px"><div class="hrow"><span><b>${money(withMe)} cash with you</b><small>Hand it to the office, then tap below</small></span><button class="btn" style="width:auto" data-ff="hand" type="button">Hand over cash</button></div></div>` : ""}
     ${my.length ? `<h3>Visited today (${my.length})</h3><div class="card">${my.slice().reverse().map((v) => `<div class="rw"><div><b>${h(v.party)}</b><small>${h(v.in)}${v.out ? " to " + h(v.out) : " · in progress"}${v.result && v.result !== "left" ? " · " + h(v.result) : ""}</small></div></div>`).join("")}</div>` : ""}
     <h3>Other shops (${shops.length})</h3><input id="ffq" placeholder="Search your shops" value="${h(FF.q || "")}"><div class="card">${shops.slice(0, 40).map((r) => `<div class="rw tap" data-ff="in" data-n="${h(r.name)}"><div><b>${h(r.name)}</b><small>Due ${money(-r.closing)}${lastOrd(r.name) ? " · last order " + h(lastOrd(r.name)) : ""}</small></div><div class="r"><button class="btn" style="width:auto;padding:6px 12px" type="button">Check in</button></div></div>`).join("") || '<div class="rw"><div class="hint">No shops found. Parties come from your Tally debtors.</div></div>'}</div>`;
@@ -1395,7 +1396,7 @@
     ${[["out", "On the trip", (o) => bt(o.id, "delivered", "Delivered", "primary") + bt(o.id, "failed", "Couldn't deliver") + bt(o.id, "", "Back to list")], ["", "Ready to go out", (o) => bt(o.id, "out", "Send out", "primary")], ["failed", "Could not deliver", (o) => bt(o.id, "out", "Try again") + bt(o.id, "", "Back to list")], ["delivered", "Delivered", () => ""]].map(([s, n, fn]) => { const g = grp(s).slice(0, s === "delivered" ? 10 : 40); return g.length ? `<h3>${n} (${grp(s).length})</h3>${g.map((o) => card(o, fn(o))).join("")}` : ""; }).join("") || '<div class="card"><div class="rw"><div class="hint">No orders yet.</div></div></div>'}`;
   }
   document.addEventListener("input", (e) => { if (e.target.id === "ffq" && D.view === "field") { FF.q = e.target.value; rerender(true); } });
-  document.addEventListener("click", (e) => {
+  document.addEventListener("click", async (e) => {
     if (D.view !== "field") return; const fs = e.target.closest("[data-fsub]"); if (fs) { FF.sub = fs.dataset.fsub; FF.msg = ""; FF.err = ""; rerender(); return; }
     const b = e.target.closest("[data-ff]"); if (!b) return; const a = b.dataset.ff, n = b.dataset.n; FF.msg = "";
     if (a === "status") return ffPost("status", { s: b.dataset.s });
@@ -1405,7 +1406,20 @@
     if (a === "del") return ffPost("delivery", { id: b.dataset.id, state: b.dataset.st });
     if (a === "payform") { FF.fm = "pay"; FF.fp = n; rerender(); return; }
     if (a === "paycancel") { FF.fm = ""; rerender(); return; }
-    if (a === "paysave") { const amt = Number(($("#ffamt").value || "").replace(/[^\d.]/g, "")) || 0; if (!(amt > 0)) { FF.err = "Enter the amount."; rerender(); return; } FF.fm = ""; return ffPost("collect", { party: FF.fp, amount: amt, mode: $("#ffmode").value, note: $("#ffnote").value }); }
+    if (a === "paysave") { const amt = Number(($("#ffamt").value || "").replace(/[^\d.]/g, "")) || 0; if (!(amt > 0)) { FF.err = "Enter the amount."; rerender(); return; } const mode = $("#ffmode").value, note = $("#ffnote").value, bank = $("#ffbank").value, post = $("#ffpost").checked;
+      let receipt = "", ref = "";
+      if (post) {
+        if (!bank) { FF.err = "Choose the ledger to deposit to."; rerender(); return; }
+        if (!(D.ledgers && D.ledgers.rows.some((r) => r.name === FF.fp))) { FF.err = `"${FF.fp}" is not a ledger in Tally.`; rerender(); return; }
+        ref = "FF-" + today().replace(/-/g, "") + "-" + String(Date.now()).slice(-4);
+        const v = { type: "Receipt", date: today(), reference: ref, narration: `Collected ${mode}${note ? " " + note : ""} by ${FF.d ? FF.d.me : "field"}`.slice(0, 240), lines: [{ ledger: FF.fp, drCr: "cr", amount: amt }, { ledger: bank, drCr: "dr", amount: amt }] };
+        const meta = { type: "Receipt", date: v.date, amount: amt, party: FF.fp, ref, company: S.company };
+        try {
+          if (S.dry) { S.log.unshift(Object.assign({ t: new Date().toISOString(), status: "dry" }, meta)); ls.set("adm_log", S.log.slice(0, 60)); receipt = "dry run"; FF.msg = "Dry run is ON, so no receipt was sent to Tally."; }
+          else { const qr = await apiJ("/api/queue", { meta, xml: C.voucherXml(v, S.company) }); receipt = qr && qr.pending ? "waiting for approval" : "queued"; FF.msg = qr && qr.pending ? `Receipt ${ref} sent for approval.` : `Receipt ${ref} sent to the queue. Open Activity to see it reach Tally.`; }
+        } catch (err) { FF.err = "Receipt not sent: " + err.message; rerender(); return; }
+      }
+      FF.fm = ""; return ffPost("collect", { party: FF.fp, amount: amt, mode, note, receipt, ref }); }
     if (a === "order") { CT.party = n; CT.rev = false; CT.fromVisit = b.dataset.id; showView("catalog"); }
   });
 

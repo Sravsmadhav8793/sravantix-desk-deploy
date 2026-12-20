@@ -328,7 +328,7 @@ class H(http.server.BaseHTTPRequestHandler):
                     elif path == "/api/field/collect":
                         amt = float(b.get("amount") or 0)
                         if amt <= 0: return self._send(400, b"amount needed")
-                        FIELD["cash"].append({"id": uuid.uuid4().hex[:10], "who": who, "day": day, "party": str(b.get("party", ""))[:120], "amount": amt, "mode": str(b.get("mode", "Cash"))[:12], "note": str(b.get("note", ""))[:200], "handed": False, "at": now})
+                        FIELD["cash"].append({"id": uuid.uuid4().hex[:10], "who": who, "day": day, "party": str(b.get("party", ""))[:120], "amount": amt, "mode": str(b.get("mode", "Cash"))[:12], "note": str(b.get("note", ""))[:200], "handed": False, "receipt": str(b.get("receipt", ""))[:40], "ref": str(b.get("ref", ""))[:40], "at": now})
                     elif path == "/api/field/handover":
                         for c in FIELD["cash"]:
                             if c["who"] == who and c["mode"] == "Cash" and not c["handed"]: c["handed"] = True
