@@ -52,6 +52,8 @@ QUEUE = load(QFILE, [])
 for _q in QUEUE:   # a restart mid-send leaves the outcome unknown: never re-send blindly
     if _q["status"] == "sending": _q["status"] = "unsure"; _q["msg"] = "The server stopped while sending. Check Tally for this entry before trying again."
 TODOS = load(TFILE, [])
+FFILE = os.path.join(DATA, "field.json")
+FIELD = load(FFILE, {"status": {}, "visits": [], "orders": [], "cash": []})
 INSTATE = load(IFILE, {})   # relative photo path -> {status, note}
 
 TLOCK = threading.Lock()   # Tally answers one request at a time: never send two together
@@ -285,6 +287,54 @@ class H(http.server.BaseHTTPRequestHandler):
             if st not in ("new", "posted", "skipped", "review") or not full.startswith(INBOX + os.sep) or not os.path.isfile(full): return self._send(400, b"bad request")
             with DLOCK: INSTATE[rel] = {"status": st, "note": str(b.get("note", ""))[:200]}; save(IFILE, INSTATE)
             return self._json_out({"ok": True})
+        if path.startswith("/api/field"):
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            who = (qs.get("_who") or ["Owner"])[0][:60] or "Owner"; role = (qs.get("_role") or ["owner"])[0]
+            boss = role in ("owner", "accountant")
+            day = time.strftime("%Y-%m-%d"); now = time.time(); hm = time.strftime("%H:%M")
+            if path == "/api/field" and method == "GET":
+                with DLOCK:
+                    mine = lambda r: boss or r.get("who") == who
+                    return self._json_out({"me": who, "boss": boss, "day": day, "status": FIELD["status"] if boss else {who: FIELD["status"].get(who)},
+                        "visits": [v for v in FIELD["visits"][-400:] if mine(v)], "orders": [o for o in FIELD["orders"][-400:] if mine(o)], "cash": [c for c in FIELD["cash"][-400:] if mine(c)]})
+            if method == "POST":
+                b = self._json_in() or {}
+                with DLOCK:
+                    if path == "/api/field/status":
+                        s = str(b.get("s", ""))[:20]
+                        if s not in ("On the road", "Lunch", "Hotel", "At a shop"): return self._send(400, b"bad status")
+                        FIELD["status"][who] = {"s": s, "at": now}
+                    elif path == "/api/field/checkin":
+                        party = str(b.get("party", "")).strip()[:120]
+                        if not party: return self._send(400, b"party needed")
+                        for v in FIELD["visits"]:
+                            if v["who"] == who and not v.get("out"): v["out"] = hm; v["result"] = v.get("result") or "left"
+                        FIELD["visits"].append({"id": uuid.uuid4().hex[:10], "who": who, "party": party, "day": day, "in": hm, "out": "", "result": "", "note": "", "at": now})
+                        FIELD["status"][who] = {"s": "At a shop", "at": now}
+                    elif path == "/api/field/checkout":
+                        v = next((x for x in FIELD["visits"] if x["id"] == b.get("id") and x["who"] == who), None)
+                        if not v: return self._send(404, b"not found")
+                        r = str(b.get("result", ""))[:20]
+                        if r not in ("order", "no order", "payment", "left"): return self._send(400, b"bad result")
+                        v["out"] = hm; v["result"] = r; v["note"] = str(b.get("note", ""))[:200]; FIELD["status"][who] = {"s": "On the road", "at": now}
+                    elif path == "/api/field/order":
+                        FIELD["orders"].append({"id": uuid.uuid4().hex[:10], "who": who, "day": day, "party": str(b.get("party", ""))[:120], "ref": str(b.get("ref", ""))[:40], "amount": float(b.get("amount") or 0), "lines": int(b.get("lines") or 0), "delivery": "", "at": now})
+                    elif path == "/api/field/delivery":
+                        if not boss: return self._send(403, b"Only the owner or accountant can change delivery.")
+                        o = next((x for x in FIELD["orders"] if x["id"] == b.get("id")), None); st = str(b.get("state", ""))
+                        if not o or st not in ("", "out", "delivered", "failed"): return self._send(400, b"bad request")
+                        o["delivery"] = st; o["note"] = str(b.get("note", ""))[:200]
+                    elif path == "/api/field/collect":
+                        amt = float(b.get("amount") or 0)
+                        if amt <= 0: return self._send(400, b"amount needed")
+                        FIELD["cash"].append({"id": uuid.uuid4().hex[:10], "who": who, "day": day, "party": str(b.get("party", ""))[:120], "amount": amt, "mode": str(b.get("mode", "Cash"))[:12], "note": str(b.get("note", ""))[:200], "handed": False, "at": now})
+                    elif path == "/api/field/handover":
+                        for c in FIELD["cash"]:
+                            if c["who"] == who and c["mode"] == "Cash" and not c["handed"]: c["handed"] = True
+                    else: return self._send(404, b"not found")
+                    save(FFILE, FIELD)
+                return self._json_out({"ok": True})
         if path == "/api/todos" and method == "GET":
             with DLOCK: return self._json_out(TODOS)
         if path.startswith("/api/todos/") and method == "POST":

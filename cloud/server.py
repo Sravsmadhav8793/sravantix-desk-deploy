@@ -145,6 +145,14 @@ AGENT_KEY = agent_key()
 JOBS = queue.Queue(); WAIT = {}; AGENT = {"seen": 0.0}
 def pc_online(): return time.time() - AGENT["seen"] < 45
 
+def who_path(raw, me):
+    """Field-force calls carry who is asking, set here from the signed-in account (never taken from the client)."""
+    if not raw.startswith("/api/field"): return raw
+    from urllib.parse import urlsplit, parse_qsl, urlencode
+    u = urlsplit(raw); qs = [(k, v) for k, v in parse_qsl(u.query) if k not in ("_who", "_role")]
+    qs += [("_who", me["name"]), ("_role", me["role"])]
+    return u.path + "?" + urlencode(qs)
+
 def forward(method, path, ctype, body, timeout=165):
     """Send one request to the PC through the agent and wait for the answer."""
     if not pc_online(): return 503, "text/plain; charset=utf-8", b"Your PC is offline. Start the Sravantix Desk agent on the PC (and open TallyPrime)."
@@ -168,6 +176,7 @@ def verdict(role, method, path, body):
         return "ok"
     if path == "/api/queue": return "hold" if rank == 1 else ("ok" if rank >= 2 else "Viewers cannot post entries.")
     if path in ("/api/queue/cancel", "/api/queue/retry"): return "ok" if rank >= 2 else "Only an accountant can do this."
+    if path.startswith("/api/field/"): return "ok" if rank >= 1 else "Not allowed for viewers."
     if path.startswith("/api/todos/") or path in ("/api/inbox/mark", "/api/inbox/upload"): return "ok" if rank >= 1 else "Not allowed for viewers."
     return "Not allowed."
 
@@ -288,7 +297,7 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_header("X-Content-Type-Options", "nosniff"); self.end_headers(); self.wfile.write(blob); return
         v = verdict(me["role"], "GET", path, b"")
         if v != "ok": return self._send(403, v.encode())
-        code, ct, data = forward("GET", self.path, "", b"")
+        code, ct, data = forward("GET", who_path(self.path, me), "", b"")
         if path == "/api/queue":   # add entries still waiting for approval
             try: items = json.loads(data.decode()) if code == 200 else []
             except Exception: items = []
@@ -527,7 +536,7 @@ class H(http.server.BaseHTTPRequestHandler):
             aid = uuid.uuid4().hex[:12]; q("INSERT INTO approvals(id,ts,by,meta,xml,status) VALUES(?,?,?,?,?,'pending')", (aid, time.time(), me["name"], json.dumps(meta), xml))
             audit(me["name"], me["role"], ip, "sent for approval", "%s %s %s" % (meta.get("type"), meta.get("party"), meta.get("amount"))); return self._json({"id": "a-" + aid, "pending": True})
         if v != "ok": return self._send(403, v.encode())
-        code, ct, data = forward("POST", self.path, self.headers.get("Content-Type", ""), body)
+        code, ct, data = forward("POST", who_path(self.path, me), self.headers.get("Content-Type", ""), body)
         if path != "/api/tally" or re.search(r"<TALLYREQUEST>\s*Import", body.decode("utf-8", "replace"), re.I):
             audit(me["name"], me["role"], ip, "post " + path, "status %d" % code)
         return self._send(code, data, ct or "application/octet-stream")

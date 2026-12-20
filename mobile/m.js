@@ -78,7 +78,7 @@
     const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } });
     if (r.ok) boot(); else $("#gateMsg").textContent = r.status === 429 ? "Too many tries. Wait a minute." : "Wrong PIN.";
   };
-  const ROLE_TABS = { viewer: ["entry", "catalog", "collect", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["dev", "team", "connect", "setup"], owner: [] };
+  const ROLE_TABS = { viewer: ["entry", "catalog", "collect", "field", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["dev", "team", "connect", "setup"], owner: [] };
   function applyRole() { applyRole0(); applyAddons(); }
   function applyRole0() {
     if (!S.cloud) return;
@@ -344,7 +344,7 @@
   const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open("adm", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const idbPut = async (k, v) => { try { const db = await idbOpen(); db.transaction("kv", "readwrite").objectStore("kv").put(v, k); } catch {} };
   const idbGet = async (k) => { try { const db = await idbOpen(); return await new Promise((res) => { const q = db.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch { return null; } };
-  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items", "catalog", "collect"];
+  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items", "catalog", "collect", "field"];
   function refreshLive() { if (DATA_VIEWS.includes(D.view) && D.ledgers && D.view !== "items" && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && D.view !== "overview")) { try { rerender(true); } catch {} } }
   /* Gentle loading: Tally gets one month at a time and a short rest after each slow answer, so a big company is never asked for months of vouchers in one go. */
   const BADK = () => "adm_badweeks:" + S.company;
@@ -1329,13 +1329,87 @@
     const meta = { type: "Sales Order", date: o.date, amount: L.reduce((s, l) => s + l.qty * l.rate, 0), party, ref, company: S.company };
     try {
       if (S.dry) { S.log.unshift(Object.assign({ t: new Date().toISOString(), status: "dry" }, meta)); ls.set("adm_log", S.log.slice(0, 60)); CT.msg = "Dry run done. Nothing was sent."; }
-      else { const qr = await apiJ("/api/queue", { meta, xml: C.orderXml(o, S.company) }); CT.msg = qr && qr.pending ? `Order ${ref} sent for approval. Your owner will check it.` : `Order ${ref} sent to the queue. Open Activity to see it reach Tally.`; }
+      else { const qr = await apiJ("/api/queue", { meta, xml: C.orderXml(o, S.company) }); try { await apiJ("/api/field/order", { party, ref, amount: meta.amount, lines: L.length }); } catch {}
+      CT.msg = qr && qr.pending ? `Order ${ref} sent for approval. Your owner will check it.` : `Order ${ref} sent to the queue. Open Activity to see it reach Tally.`; }
       CT.q = {}; CT.rate = {}; CT.gst = {}; CT.note = ""; CT.due = ""; CT.rev = false; CT.party = "";
     } catch (err) { CT.err = "Not sent: " + err.message; }
     paintCt();
   }
 
-  const VIEWS = { payrun: vPayrun, reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, catalog: vCatalog, collect: vCollect, gst: vGst, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors, rules: vRules, setup: vSetup };
+  /* ---------- Field force: My Day, My Sales, Team Today, Deliveries. Shared through the server, so owner and field staff see the same data ---------- */
+  const FF = { d: null, sub: "day", fm: "", msg: "", err: "", date: "" };
+  const hmNow = () => new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+  async function loadField() { FF.d = await apiJ("/api/field"); }
+  async function ffPost(path, body) { try { await apiJ("/api/field/" + path, body || {}); await loadField(); FF.err = ""; } catch (e) { FF.err = e.message; } rerender(); }
+  const ffTabs = (boss) => `<div class="range">${[["day", "My Day"], ["sales", "My Sales"], ...(boss ? [["team", "Team Today"]] : []), ["del", "Deliveries"]].map(([k, n]) => `<button data-fsub="${k}" class="${FF.sub === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
+  function vField() {
+    const f = FF.d;
+    if (!f) return `${stamp()}<div class="dim">Loading…</div>`;
+    const head = `${stamp()}${FF.err ? `<div class="banner bad">${h(FF.err)}</div>` : ""}${FF.msg ? `<div class="banner ok">${h(FF.msg)}</div>` : ""}${ffTabs(f.boss)}`;
+    if (FF.sub === "sales") return head + ffSales(f);
+    if (FF.sub === "team" && f.boss) return head + ffTeam(f);
+    if (FF.sub === "del") return head + ffDel(f);
+    return head + ffDay(f);
+  }
+  function ffDay(f) {
+    const td = f.day, my = f.visits.filter((v) => v.who === f.me && v.day === td), open = my.find((v) => !v.out), st = (f.status[f.me] || {}).s || "";
+    const ords = f.orders.filter((o) => o.who === f.me && o.day === td), ordSum = ords.reduce((s, o) => s + o.amount, 0);
+    const cash = f.cash.filter((c) => c.who === f.me), withMe = cash.filter((c) => c.mode === "Cash" && !c.handed).reduce((s, c) => s + c.amount, 0), todayCol = cash.filter((c) => c.day === td).reduce((s, c) => s + c.amount, 0);
+    const deb = (D.ledgers ? D.ledgers.rows : []).filter((r) => r.kind === "debtor"), q = (FF.q || "").toLowerCase().trim();
+    const visited = new Set(my.map((v) => v.party)), shops = deb.filter((r) => !visited.has(r.name) && (!q || r.name.toLowerCase().includes(q))).sort((a, b) => a.closing - b.closing);
+    const due = (n) => Math.max(0, -((deb.find((r) => r.name === n) || {}).closing || 0)), lastOrd = (n) => { const o = f.orders.filter((x) => x.party === n).sort((a, b) => b.at - a.at)[0]; return o ? dmy(o.day) : ""; };
+    const cur = open ? `<div class="card ffnow"><small>You are at</small><h3 style="margin:2px 0;font-size:19px;color:var(--tx)">${h(open.party)}</h3><div class="dim">Checked in at ${h(open.in)}</div><div class="dim">Due ${money(due(open.party))}${lastOrd(open.party) ? " · Last order " + h(lastOrd(open.party)) : ""}</div>
+      <button class="btn primary" style="width:100%;margin-top:8px" data-ff="order" data-n="${h(open.party)}" data-id="${h(open.id)}" type="button">Take order</button>
+      <div class="row2" style="margin-top:8px"><button class="btn" data-ff="payform" data-n="${h(open.party)}" type="button">Collect payment</button><button class="btn" data-ff="out" data-id="${h(open.id)}" data-r="no order" type="button">No order</button></div>
+      <button class="btn" style="width:100%;margin-top:8px" data-ff="out" data-id="${h(open.id)}" data-r="left" type="button">Check out</button></div>` : "";
+    const payForm = FF.fm === "pay" ? `<div class="card" style="padding:12px;border:2px solid var(--acc)"><b>Collect payment · ${h(FF.fp)}</b><div class="row2"><label>Amount ₹<input id="ffamt" inputmode="decimal" value="${Math.round(due(FF.fp))}"></label><label>Mode<select id="ffmode"><option>Cash</option><option>UPI</option><option>Cheque</option><option>Bank transfer</option></select></label></div><label>Note<input id="ffnote" placeholder="Cheque no., UTR, who paid"></label><div class="row2" style="margin-top:8px"><button class="btn" data-ff="paycancel" type="button">Cancel</button><button class="btn primary" data-ff="paysave" type="button">Save</button></div><div class="hint">This records what you collected. The accountant posts the receipt in Tally.</div></div>` : "";
+    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">My Day</h3><div class="dim">${h(new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }))} · ${h(f.me)}</div>
+    <div class="kpis"><div class="kpi"><small>Shops visited</small><b>${my.length}</b></div><div class="kpi"><small>Orders today</small><b>${ords.length}</b><small>${money(ordSum)}</small></div><div class="kpi"><small>Collected today</small><b>${money(todayCol)}</b></div><div class="kpi"><small>Cash with you</small><b class="${withMe ? "dr-c" : ""}">${money(withMe)}</b></div></div>
+    ${cur}${payForm}
+    <div class="card" style="padding:12px"><b>What are you doing now?</b><div class="range" style="margin-top:8px">${["On the road", "Lunch", "Hotel", "At a shop"].map((s) => `<button data-ff="status" data-s="${s}" class="${st === s ? "on" : ""}">${st === s ? "✓ " : ""}${s}</button>`).join("")}</div><div class="hint">Your owner sees this on Team Today. Your location is not sent.</div></div>
+    ${withMe ? `<div class="card" style="padding:12px"><div class="hrow"><span><b>${money(withMe)} cash with you</b><small>Hand it to the office, then tap below</small></span><button class="btn" style="width:auto" data-ff="hand" type="button">Hand over cash</button></div></div>` : ""}
+    ${my.length ? `<h3>Visited today (${my.length})</h3><div class="card">${my.slice().reverse().map((v) => `<div class="rw"><div><b>${h(v.party)}</b><small>${h(v.in)}${v.out ? " to " + h(v.out) : " · in progress"}${v.result && v.result !== "left" ? " · " + h(v.result) : ""}</small></div></div>`).join("")}</div>` : ""}
+    <h3>Other shops (${shops.length})</h3><input id="ffq" placeholder="Search your shops" value="${h(FF.q || "")}"><div class="card">${shops.slice(0, 40).map((r) => `<div class="rw tap" data-ff="in" data-n="${h(r.name)}"><div><b>${h(r.name)}</b><small>Due ${money(-r.closing)}${lastOrd(r.name) ? " · last order " + h(lastOrd(r.name)) : ""}</small></div><div class="r"><button class="btn" style="width:auto;padding:6px 12px" type="button">Check in</button></div></div>`).join("") || '<div class="rw"><div class="hint">No shops found. Parties come from your Tally debtors.</div></div>'}</div>`;
+  }
+  function ffSales(f) {
+    const mine = f.orders.filter((o) => o.who === f.me || f.boss).sort((a, b) => b.at - a.at), m = today().slice(0, 7), mm = mine.filter((o) => o.day.slice(0, 7) === m);
+    const by = {}; mm.forEach((o) => { by[o.party] = (by[o.party] || 0) + o.amount; }); const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">My Sales</h3><div class="dim">${f.boss ? "Orders raised by everyone." : "Orders you raised."} Staff orders wait for the owner's OK in Approvals.</div>
+    <div class="kpis"><div class="kpi"><small>Orders this month</small><b>${mm.length}</b></div><div class="kpi"><small>Order value</small><b>${money(mm.reduce((s, o) => s + o.amount, 0))}</b></div></div>
+    <div class="card">${mine.slice(0, 40).map((o) => `<div class="rw"><div><b>${h(o.party)}</b><small>${h(dmy(o.day))} · ${h(o.ref)} · ${o.lines} ${o.lines === 1 ? "item" : "items"}${f.boss ? " · " + h(o.who) : ""}</small></div><div class="r"><b>${money(o.amount)}</b></div></div>`).join("") || '<div class="rw"><div class="hint">No orders yet. Check in at a shop and tap Take order.</div></div>'}</div>
+    ${top.length ? `<h3>Your shops this month</h3><div class="card">${top.map(([n, a]) => `<div class="rw"><div>${h(n)}</div><div class="r"><b>${money(a)}</b></div></div>`).join("")}</div>` : ""}`;
+  }
+  function ffTeam(f) {
+    const td = f.day, people = [...new Set([...Object.keys(f.status), ...f.visits.filter((v) => v.day === td).map((v) => v.who)])];
+    const vis = f.visits.filter((v) => v.day === td);
+    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">Team Today</h3><div class="dim">Who your field team has visited. Taken from check-ins. No GPS.</div>
+    <div class="kpis"><div class="kpi"><small>Total visits</small><b>${vis.length}</b></div><div class="kpi"><small>Active people</small><b>${people.length}</b></div></div>
+    ${people.map((p) => { const s = f.status[p] || {}, vv = vis.filter((v) => v.who === p), od = f.orders.filter((o) => o.who === p && o.day === td), cs = f.cash.filter((c) => c.who === p && c.day === td); return `<div class="card" style="padding:12px"><div class="hrow"><span><b>${h(p)}</b><small>${vv.length} visits · ${od.length} orders ${money(od.reduce((a, o) => a + o.amount, 0))} · collected ${money(cs.reduce((a, c) => a + c.amount, 0))}</small></span>${s.s ? `<span class="tb info">${h(s.s)} · ${h(new Date(s.at * 1000).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }))}</span>` : ""}</div>${vv.map((v) => `<div class="rw"><div>${h(v.party)}<small>${h(v.in)}${v.out ? " to " + h(v.out) : " · in progress"}${v.result && v.result !== "left" ? " · " + h(v.result) : ""}</small></div></div>`).join("")}</div>`; }).join("") || '<div class="card"><div class="rw"><div class="hint">Nobody has checked in today.</div></div></div>'}
+    ${f.cash.filter((c) => !c.handed && c.mode === "Cash").length ? `<h3>Cash not handed over</h3><div class="card">${Object.entries(f.cash.filter((c) => !c.handed && c.mode === "Cash").reduce((m, c) => { m[c.who] = (m[c.who] || 0) + c.amount; return m; }, {})).map(([w, a]) => `<div class="rw"><div>${h(w)}</div><div class="r"><b class="dr-c">${money(a)}</b></div></div>`).join("")}</div>` : ""}`;
+  }
+  function ffDel(f) {
+    const L = f.orders.slice().sort((a, b) => b.at - a.at), grp = (s) => L.filter((o) => (o.delivery || "") === s);
+    const card = (o, btns) => `<div class="clcard"><div class="cltop"><div><b>${h(o.party)}</b><small>${h(o.ref)} · ${h(dmy(o.day))} · ${o.lines} ${o.lines === 1 ? "item" : "items"}${o.who ? " · " + h(o.who) : ""}</small>${o.note ? `<small>${h(o.note)}</small>` : ""}</div><b>${money(o.amount)}</b></div>${f.boss ? `<div class="cla">${btns}</div>` : ""}</div>`;
+    const bt = (id, st, n, cls) => `<button class="btn ${cls || ""}" data-ff="del" data-id="${h(id)}" data-st="${st}" type="button">${n}</button>`;
+    return `<h3 style="font-size:20px;color:var(--tx);margin:8px 0 0">Deliveries</h3><div class="dim">Orders to send out. ${f.boss ? "Mark them out for delivery, then delivered." : "The owner updates the status."}</div>
+    ${[["out", "On the trip", (o) => bt(o.id, "delivered", "Delivered", "primary") + bt(o.id, "failed", "Couldn't deliver") + bt(o.id, "", "Back to list")], ["", "Ready to go out", (o) => bt(o.id, "out", "Send out", "primary")], ["failed", "Could not deliver", (o) => bt(o.id, "out", "Try again") + bt(o.id, "", "Back to list")], ["delivered", "Delivered", () => ""]].map(([s, n, fn]) => { const g = grp(s).slice(0, s === "delivered" ? 10 : 40); return g.length ? `<h3>${n} (${grp(s).length})</h3>${g.map((o) => card(o, fn(o))).join("")}` : ""; }).join("") || '<div class="card"><div class="rw"><div class="hint">No orders yet.</div></div></div>'}`;
+  }
+  document.addEventListener("input", (e) => { if (e.target.id === "ffq" && D.view === "field") { FF.q = e.target.value; rerender(true); } });
+  document.addEventListener("click", (e) => {
+    if (D.view !== "field") return; const fs = e.target.closest("[data-fsub]"); if (fs) { FF.sub = fs.dataset.fsub; FF.msg = ""; FF.err = ""; rerender(); return; }
+    const b = e.target.closest("[data-ff]"); if (!b) return; const a = b.dataset.ff, n = b.dataset.n; FF.msg = "";
+    if (a === "status") return ffPost("status", { s: b.dataset.s });
+    if (a === "in") return ffPost("checkin", { party: n });
+    if (a === "out") return ffPost("checkout", { id: b.dataset.id, result: b.dataset.r });
+    if (a === "hand") return ffPost("handover");
+    if (a === "del") return ffPost("delivery", { id: b.dataset.id, state: b.dataset.st });
+    if (a === "payform") { FF.fm = "pay"; FF.fp = n; rerender(); return; }
+    if (a === "paycancel") { FF.fm = ""; rerender(); return; }
+    if (a === "paysave") { const amt = Number(($("#ffamt").value || "").replace(/[^\d.]/g, "")) || 0; if (!(amt > 0)) { FF.err = "Enter the amount."; rerender(); return; } FF.fm = ""; return ffPost("collect", { party: FF.fp, amount: amt, mode: $("#ffmode").value, note: $("#ffnote").value }); }
+    if (a === "order") { CT.party = n; CT.rev = false; CT.fromVisit = b.dataset.id; showView("catalog"); }
+  });
+
+  const VIEWS = { payrun: vPayrun, reminders: vReminders, inbox: vInbox, bank: vBank, reports: vReports, activity: vActivity, todo: vTodo, dev: vDev, approvals: vApprovals, team: vTeam, connect: vConnect, items: vItems, catalog: vCatalog, collect: vCollect, field: vField, gst: vGst, checks: vChecks, overview: vOverview, daybook: vDaybook, ledgers: vLedgers, contractors: vContractors, rules: vRules, setup: vSetup };
 
   /* ---------- inbox: WhatsApp payment photos, bank statements, invoices ---------- */
   const PH = { data: null, cat: "all", st: "new", urls: {}, msg: "" };
@@ -1484,7 +1558,8 @@
     if (v === "team") { try { await loadTeam(); el.innerHTML = vTeam(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "inbox") { try { PH.msg = ""; await loadInbox(); el.innerHTML = vInbox(); banner(""); wireInbox(); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "activity" || v === "todo") { try { if (v === "todo") await loadTodos(); else await refreshQueue(); el.innerHTML = VIEWS[v](); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
-    try { await loadData(false, true); if (v === "items" || v === "catalog") await loadStock(); if (v === "gst") await gstLoad(); if (v === "reminders") await waLoad(); el.innerHTML = VIEWS[v](); banner("");
+    try { await loadData(false, true); if (v === "items" || v === "catalog") await loadStock();
+    if (v === "field") { try { await loadField(); } catch (e) { FF.err = e.message; } } if (v === "gst") await gstLoad(); if (v === "reminders") await waLoad(); el.innerHTML = VIEWS[v](); banner("");
       if (v === "overview" && !D.stock) loadStock().then(() => { if (D.view === "overview") rerender(); }).catch(() => {}); }
     catch (e) { el.innerHTML = ""; banner(e.message, "bad"); }
   }
@@ -1928,7 +2003,7 @@
 
   /* icons on the bottom tabs */
   (function () {
-    const P = { collect: "M3 6h18v12H3zM3 10h18M7 15h4", catalog: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", payrun: "M3 7h18v10H3V7zM3 11h18M7 15h3", gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
+    const P = { field: "M12 21s7-5.3 7-11a7 7 0 10-14 0c0 5.7 7 11 7 11zM12 12a2 2 0 100-4 2 2 0 000 4z", collect: "M3 6h18v12H3zM3 10h18M7 15h4", catalog: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z", payrun: "M3 7h18v10H3V7zM3 11h18M7 15h3", gst: "M6 3h9l4 4v14H6V3zM14 3v5h5M9 13h6M9 17h6", connect: "M9 3v5M15 3v5M7 8h10v4a5 5 0 01-10 0V8zM12 17v4", approvals: "M5 12l4 4L19 6", team: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", dev: "M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14", entry: "M12 5v14M5 12h14", overview: "M3 12l9-8 9 8M5 10v10h14V10", reports: "M5 20V10M12 20V4M19 20v-7", daybook: "M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2V4zM9 9h6M9 13h6", ledgers: "M4 6h16M4 12h16M4 18h10", contractors: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", bank: "M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4", items: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8", checks: "M9 12l2 2 4-4M12 21a9 9 0 110-18 9 9 0 010 18z", activity: "M3 12h4l3 8 4-16 3 8h4", reminders: "M6 9a6 6 0 1112 0c0 5 2 6 2 6H4s2-1 2-6M10 19a2 2 0 004 0", inbox: "M3 13l3-8h12l3 8v6H3v-6zM3 13h5l1 3h6l1-3h5", todo: "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" };
     document.querySelectorAll("#tabs button").forEach((b) => { const d = P[b.dataset.v]; if (!d) return; b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg><span>${b.textContent}</span>`; });
   })();
 
@@ -2065,7 +2140,7 @@
 
 /* ---- Overview quick-launch hub (built from the visible navigation, so it follows roles and add-ons) ---- */
 (() => {
-  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", catalog: "Money", collect: "Money", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
+  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", catalog: "Money", collect: "Money", field: "Money", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
   const TONE = { Money: "t1", Insights: "t2", Setup: "t3" };
   const SV = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const FB = { dev: SV('<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>'), todo: SV('<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'), rules: SV('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'), setup: SV('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3h0a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5h0a1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8v0a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>') };
