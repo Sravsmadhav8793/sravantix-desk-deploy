@@ -1,4 +1,4 @@
-/* Spare-parts business helpers: imported parts, workshop assembly, sale-or-return to dealers, branch transfers, warranty claims with approvals.
+/* EV vehicle maker helpers (bikes and cars): imported parts, workshop assembly, sale-or-return to dealers, branch transfers, warranty claims with approvals.
    Pure functions on one plain document (kept in the shared store "ev"). No network. Stock is always worked out from the movement list,
    so it can never drift from the records. This keeps Desk's own registers; it does not change Tally by itself. */
 (function (root, factory) { if (typeof module === "object" && module.exports) module.exports = factory(); else root.Ev = factory(); })(typeof self !== "undefined" ? self : this, function () {
@@ -75,7 +75,7 @@
   }
   function build(doc, o) {
     const b = doc.bom.find((x) => x.kit === o.kit); if (!b) throw new Error("This kit has no parts list yet.");
-    if (!(o.qty > 0)) throw new Error("How many kits?");
+    if (!(o.qty > 0)) throw new Error("How many vehicles?");
     const need = bomNeed(doc, o.kit, o.qty, "main"), short = need.filter((n) => n.short > 0);
     if (short.length) throw new Error("Short of: " + short.map((s) => `${(itemOf(doc, s.item) || {}).name} (need ${s.need}, have ${s.have})`).join(", "));
     const id = next(doc, "build", "AS"); let partsCost = 0;
@@ -184,31 +184,41 @@
   /* ---- a sample business for trying things out: every row is marked sample, and nothing here is posted anywhere ---- */
   function sample(today) {
     const d = blank(), t = today || "2026-12-20", ago = (n) => { const x = new Date(Date.parse(t + "T00:00:00Z") - n * 86400000); return x.toISOString().slice(0, 10); };
-    d.sample = true; d.business = { name: "Voltra EV Spares (SAMPLE)", country: "China" };
+    d.sample = true; d.business = { name: "Voltra EV Motors (SAMPLE)", country: "China" };
     const it = (id, name, o) => d.items.push({ id, sku: id.toUpperCase(), name, unit: "pcs", kind: "part", cost: 0, dealerPrice: 0, mrp: 0, warrantyMonths: 12, hsn: "8708", ...o });
-    it("ctrl", "Motor controller 48V", { dealerPrice: 9800, mrp: 12500, warrantyMonths: 18, hsn: "8504" }); it("batt", "Battery module 2kWh", { dealerPrice: 21500, mrp: 27000, warrantyMonths: 24, hsn: "8507" });
-    it("pcb", "Controller PCB", { dealerPrice: 3200, mrp: 4200, hsn: "8534" }); it("casing", "Controller casing", { dealerPrice: 900, mrp: 1300, hsn: "8708" }); it("harn", "Wiring harness", { dealerPrice: 1800, mrp: 2400, hsn: "8544" });
-    it("kitc", "Controller kit (assembled)", { kind: "kit", dealerPrice: 8200, mrp: 10900, warrantyMonths: 18, hsn: "8504" }); it("chg", "Onboard charger 3.3kW", { dealerPrice: 7600, mrp: 9800, warrantyMonths: 12, hsn: "8504" });
-    d.bom.push({ id: "B1", kit: "kitc", labour: 350, lines: [{ item: "pcb", qty: 1 }, { item: "casing", qty: 1 }, { item: "harn", qty: 1 }] });
+    /* spares that are also sold to dealers and given under warranty */
+    it("ctrl", "Motor controller 72V", { dealerPrice: 9800, mrp: 12500, warrantyMonths: 18, hsn: "8504" }); it("batt", "Battery pack 3kWh (bike)", { dealerPrice: 21500, mrp: 27000, warrantyMonths: 24, hsn: "8507" });
+    it("chg", "Onboard charger 3.3kW", { dealerPrice: 7600, mrp: 9800, warrantyMonths: 12, hsn: "8504" });
+    /* bike parts */
+    it("pcb", "Bike frame set", { dealerPrice: 11000, mrp: 14500, hsn: "8714" }); it("casing", "Wheel set (pair)", { dealerPrice: 6500, mrp: 8500, hsn: "8714" }); it("harn", "Bike wiring harness", { dealerPrice: 1800, mrp: 2400, hsn: "8544" });
+    /* car parts */
+    it("cmot", "Traction motor 40kW", { dealerPrice: 98000, mrp: 125000, warrantyMonths: 36, hsn: "8501" }); it("cinv", "Inverter 40kW", { dealerPrice: 62000, mrp: 79000, warrantyMonths: 24, hsn: "8504" });
+    it("cbat", "Battery pack 25kWh (car)", { dealerPrice: 260000, mrp: 320000, warrantyMonths: 48, hsn: "8507" }); it("cbody", "Car body shell", { dealerPrice: 150000, mrp: 190000, hsn: "8707" }); it("charh", "Car wiring harness", { dealerPrice: 9500, mrp: 12000, hsn: "8544" });
+    /* the vehicles the workshop assembles */
+    it("kitc", "Voltra Zip e-bike", { kind: "vehicle", dealerPrice: 85000, mrp: 99000, warrantyMonths: 24, hsn: "8711" }); it("car", "Voltra City e-car", { kind: "vehicle", dealerPrice: 790000, mrp: 899000, warrantyMonths: 36, hsn: "8703" });
+    d.bom.push({ id: "B1", kit: "kitc", labour: 1800, lines: [{ item: "pcb", qty: 1 }, { item: "casing", qty: 1 }, { item: "harn", qty: 1 }] });
+    d.bom.push({ id: "B2", kit: "car", labour: 22000, lines: [{ item: "cmot", qty: 1 }, { item: "cinv", qty: 1 }, { item: "cbat", qty: 1 }, { item: "cbody", qty: 1 }, { item: "chg", qty: 1 }, { item: "charh", qty: 1 }] });
     d.locations.push({ id: "dA1", name: "Sri Motors, Main showroom", kind: "dealer", dealer: "A" }, { id: "dA2", name: "Sri Motors, Branch 2", kind: "dealer", dealer: "A" }, { id: "dB1", name: "City EV Hub, Showroom", kind: "dealer", dealer: "B" });
     d.dealers.push({ id: "A", name: "Sri Motors", city: "Hyderabad", branches: ["dA1", "dA2"] }, { id: "B", name: "City EV Hub", city: "Bengaluru", branches: ["dB1"] });
     const imp = (date, supplier, invoice, lines, duty, freight) => addImport(d, { date, supplier, country: "China", invoice, cur: "USD", rate: 84.2, lines, duty, freight, other: 0 });
-    imp(ago(70), "Shenzhen PowerTech Ltd", "SZ-8841", [{ item: "pcb", qty: 80, fcy: 21 }, { item: "casing", qty: 80, fcy: 4.5 }, { item: "harn", qty: 80, fcy: 9 }], 96000, 21000);
+    imp(ago(70), "Shenzhen PowerTech Ltd", "SZ-8841", [{ item: "pcb", qty: 80, fcy: 62 }, { item: "casing", qty: 80, fcy: 44 }, { item: "harn", qty: 80, fcy: 9 }], 296000, 61000);
     imp(ago(55), "Shenzhen PowerTech Ltd", "SZ-8902", [{ item: "ctrl", qty: 30, fcy: 70 }, { item: "chg", qty: 25, fcy: 52 }], 118000, 32000);
     imp(ago(48), "Guangzhou Cell Co", "GZ-1177", [{ item: "batt", qty: 20, fcy: 158 }], 210000, 54000);
+    imp(ago(46), "Hefei AutoDrive Co", "HF-3120", [{ item: "cmot", qty: 8, fcy: 640 }, { item: "cinv", qty: 8, fcy: 390 }, { item: "cbat", qty: 8, fcy: 2150 }, { item: "cbody", qty: 8, fcy: 1450 }, { item: "charh", qty: 8, fcy: 85 }], 2750000, 420000);
     build(d, { date: ago(40), kit: "kitc", qty: 50 });
-    issueToDealer(d, { date: ago(35), item: "ctrl", qty: 10, to: "dA1", ref: "SOR-1" }); issueToDealer(d, { date: ago(35), item: "kitc", qty: 20, to: "dA1", ref: "SOR-1" }); issueToDealer(d, { date: ago(30), item: "batt", qty: 6, to: "dB1", ref: "SOR-2" });
-    issueToDealer(d, { date: ago(20), item: "chg", qty: 8, to: "dB1", ref: "SOR-3" });
+    build(d, { date: ago(33), kit: "car", qty: 5 });
+    issueToDealer(d, { date: ago(35), item: "ctrl", qty: 10, to: "dA1", ref: "SOR-1" }); issueToDealer(d, { date: ago(35), item: "kitc", qty: 20, to: "dA1", ref: "SOR-1" }); issueToDealer(d, { date: ago(30), item: "batt", qty: 6, to: "dB1", ref: "SOR-2" })
+    issueToDealer(d, { date: ago(20), item: "chg", qty: 8, to: "dB1", ref: "SOR-3" }); issueToDealer(d, { date: ago(25), item: "car", qty: 3, to: "dB1", ref: "SOR-4" });
     transfer(d, { date: ago(18), item: "kitc", qty: 8, from: "dA1", to: "dA2", ref: "TR-1" });
-    dealerSold(d, { date: ago(12), item: "kitc", qty: 5, from: "dA1", ref: "Dealer report 14" }); dealerSold(d, { date: ago(10), item: "batt", qty: 2, from: "dB1" }); dealerReturn(d, { date: ago(8), item: "ctrl", qty: 2, from: "dA1", ref: "RET-1" });
+    dealerSold(d, { date: ago(12), item: "kitc", qty: 5, from: "dA1", ref: "Dealer report 14" }); dealerSold(d, { date: ago(10), item: "batt", qty: 2, from: "dB1" }); dealerSold(d, { date: ago(6), item: "car", qty: 1, from: "dB1", ref: "Dealer report 15" }); dealerReturn(d, { date: ago(8), item: "ctrl", qty: 2, from: "dA1", ref: "RET-1" });
     const who = (n, r) => ({ name: n, role: r });
     const c1 = newClaim(d, { date: ago(25), dealer: "A", branch: "dA1", customer: "R. Kumar", vin: "MA3EVX1234567", item: "ctrl", qty: 1, fault: "Controller overheats and cuts power on slopes", soldOn: ago(200), km: 4200 }, who("Sri Motors front desk", "staff"));
     claimAct(d, c1.id, "review", who("Anita (service)", "staff"), { date: ago(24) }); claimAct(d, c1.id, "approve", who("Madhav", "owner"), { date: ago(23) }); claimAct(d, c1.id, "issue", who("Workshop", "staff"), { date: ago(22), from: "main" }); claimAct(d, c1.id, "receive", who("Workshop", "staff"), { date: ago(15) });
-    const c2 = newClaim(d, { date: ago(9), dealer: "B", branch: "dB1", customer: "S. Rao", vin: "MA3EVX7654321", item: "batt", qty: 1, fault: "Battery range dropped below half within a year", soldOn: ago(300), km: 9100 }, who("City EV Hub desk", "staff"));
+    const c2 = newClaim(d, { date: ago(9), dealer: "B", branch: "dB1", customer: "S. Rao", vin: "MA3EVX7654321", item: "cbat", qty: 1, fault: "Car battery range dropped below half within a year", soldOn: ago(300), km: 9100 }, who("City EV Hub desk", "staff"));
     claimAct(d, c2.id, "review", who("Anita (service)", "staff"), { date: ago(8) });
     newClaim(d, { date: ago(3), dealer: "A", branch: "dA2", customer: "P. Reddy", vin: "MA3EVX1112223", item: "chg", qty: 1, fault: "Charger does not switch on", soldOn: ago(120), km: 1800 }, who("Sri Motors front desk", "staff"));
-    const c4 = newClaim(d, { date: ago(5), dealer: "A", branch: "dA1", customer: "V. Nair", vin: "MA3EVX9998887", item: "kitc", qty: 1, fault: "Casing cracked after a fall", soldOn: ago(600), km: 15000 }, who("Sri Motors front desk", "staff"));
-    claimAct(d, c4.id, "reject", who("Madhav", "owner"), { date: ago(4), note: "Physical damage, not covered, and the 18 months are over" });
+    const c4 = newClaim(d, { date: ago(5), dealer: "A", branch: "dA1", customer: "V. Nair", vin: "MA3EVX9998887", item: "kitc", qty: 1, fault: "Frame cracked after a fall", soldOn: ago(800), km: 15000 }, who("Sri Motors front desk", "staff"));
+    claimAct(d, c4.id, "reject", who("Madhav", "owner"), { date: ago(4), note: "Physical damage, not covered, and the 24 months are over" });
     return d;
   }
 

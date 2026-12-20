@@ -141,7 +141,7 @@
     const P = M.production(MX.ev, f, to), q = (MX.q || "").toLowerCase(), flt = (a) => a.filter((x) => !q || x.name.toLowerCase().includes(q)).sort(MX.psort === "az" ? (a2, b2) => a2.name.localeCompare(b2.name) : (a2, b2) => b2.qty - a2.qty);
     const made = flt(P.made), used = flt(P.used);
     return `${X.chips([["today", "Today"], ["month", "This month"], ["last", "Last month"]], MX.pr, "data-mfpr")}
-      <div class="kpis">${tile("Kits made", q0(P.made.reduce((s, x) => s + x.qty, 0)))}${tile("Assembly runs", P.runs)}${tile("Parts used (at cost)", money(P.usedValue))}</div>
+      <div class="kpis">${tile("Vehicles made", q0(P.made.reduce((s, x) => s + x.qty, 0)))}${tile("Assembly runs", P.runs)}${tile("Parts used (at cost)", money(P.usedValue))}</div>
       <input id="mf_q" placeholder="Search items made or used…" value="${h(MX.q || "")}">
       <h3>What was made</h3>${X.chips([["most", "Most first"], ["az", "A to Z"]], MX.psort, "data-mfps")}<div class="card">${made.map((x) => `<div class="rw"><div><b>${h(x.name)}</b></div><div class="r"><b>${q0(x.qty)}</b><small>${money(x.value)}</small></div></div>`).join("") || empty(MX.ev ? "Nothing was made in this period." : "No assemblies recorded yet.")}</div>
       <h3>What was used</h3><div class="card">${used.map((x) => `<div class="rw"><div><b>${h(x.name)}</b></div><div class="r"><b>${q0(x.qty)}</b><small>${money(x.value)}</small></div></div>`).join("") || empty("Nothing used in this period.")}</div>
@@ -159,17 +159,17 @@
       <div class="exb"><button class="btn primary" data-mfsub="machines" type="button">Start with your machines</button><button class="btn" data-mfsub="prod" type="button">Open Production</button><button class="btn" data-mfsub="hourly" type="button">Open the hourly log</button></div>`;
   }
 
-  /* ---------------- sample machines for the EV spares workshop ---------------- */
+  /* ---------------- sample machines for the EV vehicle workshop ---------------- */
   function addSample(x) {
     const mk = (id, name, code, dept, freq, st, sp, u) => ({ id, name, code, dept, serviceBy: "own", pmFreq: freq, pmStart: st, idealPerHour: sp, unit: u, shiftMin: 480, plannedStop: 20, sample: true });
-    x.machines.push(mk("sm1", "Controller assembly bench", "CB-01", "Workshop", "monthly", 1, 6, "kits"), mk("sm2", "PCB test rig", "TR-02", "Workshop", "quarterly", 2, 12, "boards"), mk("sm3", "Battery pack line", "BP-03", "Workshop", "half", 3, 4, "packs"));
+    x.machines.push(mk("sm1", "E-bike assembly line", "BA-01", "Workshop", "monthly", 1, 6, "bikes"), mk("sm2", "Motor and inverter test rig", "TR-02", "Workshop", "quarterly", 2, 12, "units"), mk("sm3", "Car assembly bay", "CA-03", "Workshop", "half", 3, 1, "cars"));
     const t = today();
-    x.tasks.push({ id: "st1", machine: "sm1", name: "Check torque driver calibration", freq: "weekly", by: "Technician", sample: true }, { id: "st2", machine: "sm1", name: "Clean the bench and fixtures", freq: "daily", by: "Operator", sample: true }, { id: "st3", machine: "sm2", name: "Check test probe wear", freq: "monthly", by: "Technician", sample: true });
+    x.tasks.push({ id: "st1", machine: "sm1", name: "Check torque tool calibration", freq: "weekly", by: "Technician", sample: true }, { id: "st2", machine: "sm1", name: "Clean the bench and fixtures", freq: "daily", by: "Operator", sample: true }, { id: "st3", machine: "sm2", name: "Check test lead wear", freq: "monthly", by: "Technician", sample: true });
     for (let i = 1; i <= 6; i++) { const date = X.dayAdd(t, -i), rows = Array.from({ length: 8 }, (_, k) => ({ stop: k === 3 ? 12 : k === 6 && i % 2 ? 8 : 0, code: k === 3 ? "A" : k === 6 && i % 2 ? "C" : "", made: 5 + (k % 2), rej: k === 5 ? 1 : 0, rejCode: k === 5 ? "R1" : "" })); const lg = M.hourlyToLog(x.machines[0], { date, shift: "Day", hours: rows }); lg.sample = true; x.logs.push(lg); }
     x.marks[X.dayAdd(t, -1) + "|st2"] = "OK"; x.marks[X.dayAdd(t, -1) + "|st1"] = "NG";
     x.pm["sm1|" + t.slice(0, 4) + "-01"] = "done"; x.pm["sm1|" + t.slice(0, 4) + "-02"] = "done"; x.pm["sm1|" + t.slice(0, 4) + "-03"] = "missed"; x.pm["sm2|" + t.slice(0, 4) + "-02"] = "done";
-    x.breakdowns.push({ id: "sb1", machine: "sm1", date: X.dayAdd(t, -9), minutes: 45, what: "Torque driver stopped", why: "Battery pack worn out", done: "Replaced the pack", by: "Technician", sample: true });
-    x.spares.push({ id: "ss1", machine: "sm2", part: "Test probe set", date: X.dayAdd(t, -20), why: "Worn tips", next: X.dayAdd(t, 70), sample: true });
+    x.breakdowns.push({ id: "sb1", machine: "sm1", date: X.dayAdd(t, -9), minutes: 45, what: "Torque tool stopped", why: "Tool battery worn out", done: "Replaced the battery", by: "Technician", sample: true });
+    x.spares.push({ id: "ss1", machine: "sm2", part: "Test lead set", date: X.dayAdd(t, -20), why: "Worn clips", next: X.dayAdd(t, 70), sample: true });
   }
 
   /* ---------------- actions ---------------- */

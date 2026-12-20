@@ -203,6 +203,7 @@ STATIC = {  # url path -> (file, type)
     "/ext.js": (os.path.join(HERE, "ext.js"), "application/javascript; charset=utf-8"),
     "/ext2.js": (os.path.join(HERE, "ext2.js"), "application/javascript; charset=utf-8"),
     "/ext3.js": (os.path.join(HERE, "ext3.js"), "application/javascript; charset=utf-8"),
+    "/gg.js": (os.path.join(HERE, "gg.js"), "application/javascript; charset=utf-8"),
     "/ext4.js": (os.path.join(HERE, "ext4.js"), "application/javascript; charset=utf-8"),
     "/ext5.js": (os.path.join(HERE, "ext5.js"), "application/javascript; charset=utf-8"),
     "/ext6.js": (os.path.join(HERE, "ext6.js"), "application/javascript; charset=utf-8"),

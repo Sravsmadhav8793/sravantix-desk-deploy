@@ -33,7 +33,7 @@
   }
   const itemName = (id) => (E.itemOf(D0(), id) || {}).name || id;
   const locName = (id) => (E.locOf(D0(), id) || {}).name || "Outside";
-  const itemOpts = (kind) => D0().items.filter((i) => !kind || i.kind === kind).map((i) => [i.id, i.name]);
+  const itemOpts = (kind) => D0().items.filter((i) => !kind || i.kind === kind || (kind === "kit" && i.kind === "vehicle")).map((i) => [i.id, i.name]);
   const locOpts = (kinds) => D0().locations.filter((l) => !kinds || kinds.includes(l.kind)).map((l) => [l.id, l.name]);
   const dateF = (id, v) => `<label>Date<input type="date" id="${id}" value="${h(v || today())}"></label>`;
   const head = (t, s) => `<h3 style="font-size:20px;color:var(--tx);margin:6px 0 2px">${t}</h3>${s ? `<div class="dim" style="margin:2px 0 8px">${s}</div>` : ""}`;
@@ -53,7 +53,7 @@
 
   /* ---------------- overview ---------------- */
   function sHome(d) {
-    if (!d.items.length) return `<div class="card" style="padding:14px"><b>Start with a sample</b><div class="dim" style="margin:6px 0 10px">A sample business, "Voltra EV Spares": parts imported from China, assembled in a workshop, sent to dealers on sale-or-return and moved between their branches, with warranty claims in every stage. It is marked SAMPLE all over and never goes to Tally.</div>
+    if (!d.items.length) return `<div class="card" style="padding:14px"><b>Start with a sample</b><div class="dim" style="margin:6px 0 10px">A sample business, "Voltra EV Motors": electric bikes and cars assembled in a workshop from parts imported from China, sent to dealers on sale-or-return, spares moved between dealer branches and given under warranty, with warranty claims in every stage. It is marked SAMPLE all over and never goes to Tally.</div>
       ${rank() >= 2 ? `<button class="btn primary" data-ev="loadsample" type="button">Load the sample business</button> <button class="btn" data-ev="tab" data-t="parts" type="button">Start my own, add parts</button>` : `<div class="dim">Ask the owner or an accountant to set this up.</div>`}</div>`;
     const map = E.stockMap(d), pos = E.dealerPosition(d, today()), W = E.warrantySummary(d);
     let inHouse = 0, dealerStock = 0; d.items.forEach((i) => { Object.entries(map[i.id] || {}).forEach(([l, q]) => { const loc = E.locOf(d, l); if (!loc || q <= 0) return; if (loc.kind === "dealer") dealerStock += q * (i.dealerPrice || 0); else if (loc.kind !== "quarantine") inHouse += q * (i.cost || 0); }); });
@@ -69,15 +69,15 @@
   const MT = { import: "Imported", assy_use: "Used in assembly", assy_make: "Assembled", sor_issue: "Sent on sale-or-return", sor_sold: "Dealer sold", sor_return: "Dealer returned", transfer: "Transferred", warranty_issue: "Warranty replacement", warranty_return: "Defective received" };
   const moveRow = (m) => `<div class="rw"><div><b>${h(itemName(m.item))}</b> <span class="dim" style="margin:0">× ${q0(m.qty)}</span><small>${h(MT[m.type] || m.type)} · ${h(m.from ? locName(m.from) : "outside")} → ${h(m.to ? locName(m.to) : "outside")}${m.ref ? " · " + h(m.ref) : ""}</small></div><div class="r"><small>${h(dmy(m.date))}</small></div></div>`;
 
-  /* ---------------- parts and kits ---------------- */
+  /* ---------------- parts, spares and vehicles ---------------- */
   function sParts(d) {
     const map = E.stockMap(d), can = rank() >= 2;
     const rows = d.items.map((i) => { const m = map[i.id] || {}; let dealers = 0, house = 0; Object.entries(m).forEach(([l, q]) => { const loc = E.locOf(d, l); if (!loc) return; if (loc.kind === "dealer") dealers += q; else if (loc.kind !== "quarantine") house += q; }); return `<div class="rw"><div><b>${h(i.name)}</b> ${i.kind === "kit" ? pill("Kit") : ""}<small>${h(i.sku || i.id)} · cost ${money(i.cost || 0)} · dealer ${money(i.dealerPrice || 0)} · warranty ${i.warrantyMonths || 0} mo</small></div><div class="r"><b>${q0(house)}</b><small>with dealers ${q0(dealers)}</small></div></div>`; }).join("");
     return `<div class="card">${rows || empty("No parts yet.")}</div>
-      ${can ? `<h3>Add a part or kit</h3><div class="card" style="padding:12px"><div class="row2"><label>Name<input id="pt_n"></label><label>Type${sel("pt_k", [["part", "Part"], ["kit", "Kit (assembled in the workshop)"]], "part")}</label></div>
+      ${can ? `<h3>Add a part, spare or vehicle</h3><div class="card" style="padding:12px"><div class="row2"><label>Name<input id="pt_n"></label><label>Type${sel("pt_k", [["part", "Part or spare"], ["vehicle", "Vehicle (assembled in the workshop)"], ["kit", "Kit (assembled in the workshop)"]], "part")}</label></div>
         <div class="row2"><label>Dealer price ₹<input id="pt_d" inputmode="decimal"></label><label>MRP ₹<input id="pt_m" inputmode="decimal"></label></div><div class="row2"><label>Warranty (months)<input id="pt_w" inputmode="numeric" value="12"></label><label>HSN<input id="pt_h"></label></div>
         <button class="btn primary" data-ev="addpart" type="button">Add</button></div>
-      <h3>Parts list of a kit</h3><div class="card" style="padding:12px">${d.bom.map((b) => `<div class="rw"><div><b>${h(itemName(b.kit))}</b><small>${b.lines.map((l) => h(itemName(l.item)) + " × " + l.qty).join(", ")}${b.labour ? " · labour " + money(b.labour) + " a kit" : ""}</small></div></div>`).join("")}
+      <h3>Parts list of a vehicle or kit</h3><div class="card" style="padding:12px">${d.bom.map((b) => `<div class="rw"><div><b>${h(itemName(b.kit))}</b><small>${b.lines.map((l) => h(itemName(l.item)) + " × " + l.qty).join(", ")}${b.labour ? " · labour " + money(b.labour) + " a kit" : ""}</small></div></div>`).join("")}
         <label>Kit${sel("bm_k", itemOpts("kit"), "")}</label>${EV.bom.map((_, i) => `<div class="row2"><label>Part<select id="bm_i${i}"><option value=""></option>${itemOpts().map(([v, l]) => `<option value="${h(v)}">${h(l)}</option>`).join("")}</select></label><label>Qty per kit<input id="bm_q${i}" inputmode="decimal"></label></div>`).join("")}
         <label>Labour per kit ₹<input id="bm_l" inputmode="decimal"></label><div class="exb"><button class="btn" data-ev="bomrow" type="button">+ Line</button><button class="btn primary" data-ev="savebom" type="button">Save parts list</button></div></div>` : ""}`;
   }
@@ -99,11 +99,11 @@
   /* ---------------- assembly ---------------- */
   function sAsm(d) {
     const can = rank() >= 2, P = EV.prev && EV.prev.asm;
-    return `${can && d.bom.length ? `<div class="card" style="padding:12px"><b>Assemble kits</b><div class="row2">${dateF("as_d")}<label>Kit${sel("as_k", d.bom.map((b) => [b.kit, itemName(b.kit)]), P ? P.kit : "")}</label></div><label>How many<input id="as_q" inputmode="decimal" value="${P ? P.qty : ""}"></label>
+    return `${can && d.bom.length ? `<div class="card" style="padding:12px"><b>Assemble vehicles</b><div class="row2">${dateF("as_d")}<label>Kit${sel("as_k", d.bom.map((b) => [b.kit, itemName(b.kit)]), P ? P.kit : "")}</label></div><label>How many<input id="as_q" inputmode="decimal" value="${P ? P.qty : ""}"></label>
         <div class="exb"><button class="btn" data-ev="ascheck" type="button">Check parts</button>${P && !P.short ? `<button class="btn primary" data-ev="asbuild" type="button">Assemble</button>` : ""}</div>
         ${P ? `<div class="card" style="padding:8px;margin-top:8px">${P.need.map((n) => `<div class="rw"><div>${h(itemName(n.item))}<small>need ${q0(n.need)} · have ${q0(n.have)}</small></div><div class="r">${n.short ? `<b class="dr-c">short ${q0(n.short)}</b>` : `<b class="cr-c">ok</b>`}</div></div>`).join("")}</div>` : ""}</div>` : can ? empty("Add a kit and its parts list under Parts first.") : ""}
       <h3>Assembled so far</h3><div class="card">${d.builds.slice().reverse().map((b) => `<div class="rw"><div><b>${h(itemName(b.kit))}</b> × ${q0(b.qty)} ${b.sample ? pill("Sample") : ""}<small>${h(dmy(b.date))} · parts ${money(b.partsCost)} + labour ${money(b.labour)} · ${money(b.unitCost)} each</small></div><div class="r">${b.sample ? `<small>sample</small>` : b.sentAt ? `<small>In Tally</small>` : can ? `<button class="btn" data-ev="asend" data-id="${h(b.id)}" type="button">Send to Tally</button>` : ""}</div></div>`).join("") || empty("Nothing assembled yet.")}</div>
-      ${X.note("Assembly takes the parts out of the main warehouse and puts the kits in. \"Send to Tally\" posts a stock journal and needs the parts and the kit to exist as stock items in Tally with the same names. Check it in a test company first.")}`;
+      ${X.note("Assembly takes the parts out of the main warehouse and puts the finished vehicles in. \"Send to Tally\" posts a stock journal and needs the parts and the kit to exist as stock items in Tally with the same names. Check it in a test company first.")}`;
   }
 
   /* ---------------- dealers: sale-or-return, sold, returned, transfers ---------------- */
@@ -177,8 +177,8 @@
     if (a === "implrow") { EV.lines.push({}); A.rerender(); return; }
     if (a === "impcheck") { try { const o = impObj(); const calc = E.landed(o); if (!o.supplier) throw new Error("Add the supplier."); if (!(o.rate > 0)) throw new Error("Add the exchange rate to rupees."); if (!calc.lines.length || calc.lines.some((l) => !l.item || !(l.qty > 0))) throw new Error("Each line needs a part and a quantity."); EV.prev = { calc, o }; EV.err = ""; } catch (er) { EV.err = er.message; EV.prev = null; } KEEP = true; A.rerender(); return; }
     if (a === "impsave") { const o = EV.prev && EV.prev.o; if (!o) return; if (await commit((x) => E.addImport(x, o), "Import saved. Stock and average cost are updated.")) { EV.prev = null; EV.lines = [{}, {}, {}]; A.rerender(); } return; }
-    if (a === "ascheck") { try { const kit = val("as_k"), qty = num("as_q"); if (!kit) throw new Error("Pick a kit."); if (!(qty > 0)) throw new Error("How many kits?"); const need = E.bomNeed(d, kit, qty, "main"); EV.prev = { asm: { kit, qty, need, short: need.some((n) => n.short > 0), date: val("as_d") || today_ } }; EV.err = ""; } catch (er) { EV.err = er.message; EV.prev = null; } KEEP = true; A.rerender(); return; }
-    if (a === "asbuild") { const p = EV.prev && EV.prev.asm; if (!p) return; if (await commit((x) => E.build(x, { date: val("as_d") || p.date, kit: p.kit, qty: p.qty }), "Assembled. Parts are used and the kits are in the main warehouse.")) { EV.prev = null; A.rerender(); } return; }
+    if (a === "ascheck") { try { const kit = val("as_k"), qty = num("as_q"); if (!kit) throw new Error("Pick a vehicle."); if (!(qty > 0)) throw new Error("How many vehicles?"); const need = E.bomNeed(d, kit, qty, "main"); EV.prev = { asm: { kit, qty, need, short: need.some((n) => n.short > 0), date: val("as_d") || today_ } }; EV.err = ""; } catch (er) { EV.err = er.message; EV.prev = null; } KEEP = true; A.rerender(); return; }
+    if (a === "asbuild") { const p = EV.prev && EV.prev.asm; if (!p) return; if (await commit((x) => E.build(x, { date: val("as_d") || p.date, kit: p.kit, qty: p.qty }), "Assembled. Parts are used and the finished vehicles are in the main warehouse.")) { EV.prev = null; A.rerender(); } return; }
     if (a === "asend") {
       const b = d.builds.find((x) => x.id === ds.id); if (!b || b.sample) return; const bm = d.bom.find((x) => x.kit === b.kit); if (!bm) return;
       const out = bm.lines.map((l) => ({ item: itemName(l.item), qty: l.qty * b.qty, rate: (E.itemOf(d, l.item) || {}).cost || 0, unit: "pcs" })), inn = [{ item: itemName(b.kit), qty: b.qty, rate: b.unitCost, unit: "pcs" }];
