@@ -612,13 +612,27 @@
   const LK = [["all", "All"], ["debtor", "Debtors"], ["creditor", "Creditors"], ["cash", "Cash & bank"], ["income", "Income"], ["expense", "Expenses"], ["other", "Other"]];
   function vLedgers() {
     if (D.led) return vStatement(D.led);
-    const tabs = R.ledgerTabs(D.ledgers.rows), kind = D.lkind || "all", f = R.filterLedgers(D.ledgers.rows, { kind, q: D.cq, sort: D.lsort });
-    const chips = `<div class="range">${LK.filter(([k]) => k === "all" || tabs[k]).map(([k, n]) => `<button data-lkind="${k}" class="${kind === k ? "on" : ""}">${n} ${tabs[k]}</button>`).join("")}</div>`;
-    return `${stamp()}<input id="lq" placeholder="Search ledgers" value="${h(D.cq)}">${chips}
-    <div class="kpis"><div class="kpi"><small>Total Dr</small><b class="dr-c">${money(f.dr)}</b></div><div class="kpi"><small>Total Cr</small><b class="cr-c">${money(f.cr)}</b></div></div>
-    <div class="dsp"><span class="dim" style="margin:0">${f.rows.length} ledgers${f.rows.length > 150 ? ", showing the first 150" : ""}</span><div class="seg2"><button data-lsort="big" class="${D.lsort !== "az" ? "on" : ""}">Biggest</button><button data-lsort="az" class="${D.lsort === "az" ? "on" : ""}">A to Z</button></div></div>
-    <div class="card">${rowsHtml(f.rows.slice(0, 150).map((r) => ({ l: r.name, s: r.parent, r: `<span class="${r.closing < 0 ? "dr-c" : "cr-c"}">${money(r.closing)} ${drcr(r.closing)}</span>`, id: r.name })))}</div>
-    <div class="range" style="margin-top:12px"><button data-csv="ledgers">Download as CSV (${f.rows.length})</button></div>`;
+    const all = D.ledgers.rows, tabs = R.ledgerTabs(all), kind = D.lkind || "all", f = R.filterLedgers(all, { kind, q: D.cq, sort: D.lsort });
+    const rcv = Math.round(all.filter((r) => r.kind === "debtor" && r.closing < -0.005).reduce((x, r) => x - r.closing, 0) * 100) / 100, pay = Math.round(all.filter((r) => r.kind === "creditor" && r.closing > 0.005).reduce((x, r) => x + r.closing, 0) * 100) / 100;
+    const lim = D.llim || 100, shown = f.rows.slice(0, lim), mode = D.lmode === "groups" ? "groups" : "list";
+    const chipOf = (r) => (r.kind === "debtor" && r.closing < -0.005 ? ["To receive", "rcv"] : r.kind === "creditor" && r.closing > 0.005 ? ["To pay", "pay"] : null);
+    const row = (r) => { const c = chipOf(r); return `<div class="ltr tap" data-led="${h(r.name)}" role="button" tabindex="0"><div class="lnm"><b>${h(r.name)}</b>${c ? `<span class="lchip ${c[1]}">${c[0]}</span>` : ""}<small class="lsub">${h(r.parent)}${r.phone ? " · " + h(r.phone) : ""}</small></div><div class="lgp">${h(r.parent)}</div><div class="lph">${r.phone ? h(r.phone) : '<span class="dim">-</span>'}</div><div class="lcl ${c ? c[1] : ""}">${money(r.closing)}<small>${drcr(r.closing)}</small></div><span class="lch" aria-hidden="true">›</span></div>`; };
+    const head = `<div class="lth"><div>Ledger</div><div class="lgp">Group</div><div class="lph">Phone</div><div class="lcl">Closing balance</div><span class="lch"></span></div>`;
+    let body;
+    if (mode === "groups") {
+      const by = new Map(); shown.forEach((r) => { if (!by.has(r.parent)) by.set(r.parent, []); by.get(r.parent).push(r); });
+      body = [...by.entries()].sort((x, y) => x[0].localeCompare(y[0])).map(([g, rs]) => { const net = rs.reduce((t, r) => t + r.closing, 0); return `<div class="lgh"><b>${h(g || "(no group)")}</b><span class="dim" style="margin:0">${rs.length} ${rs.length === 1 ? "ledger" : "ledgers"}</span><span class="lcl">${money(net)}<small>${drcr(net)}</small></span></div>${rs.map(row).join("")}`; }).join("");
+    } else body = shown.map(row).join("");
+    const kinds = LK.filter(([k]) => k === "all" || tabs[k]).map(([k, n]) => `<button data-lkind="${k}" class="${kind === k ? "on" : ""}">${n} ${tabs[k]}</button>`).join("");
+    const nf = (kind !== "all" ? 1 : 0) + (D.lsort === "az" ? 1 : 0);
+    return `${stamp()}<div class="lhd"><div><h3 class="ltitle">Ledgers</h3><div class="dim" style="margin:2px 0 0">${all.length} ledgers, as in your books</div></div></div>
+    <div class="lcards"><div class="lcard rcv"><small>Receivable</small><b>${money(rcv)}</b></div><div class="lcard pay"><small>Payable</small><b>${money(pay)}</b></div></div>
+    <div class="lsearch"><input id="lq" placeholder="Search by name, phone or group…" value="${h(D.cq)}"></div>
+    <div class="ltool"><details class="lflt" ${D.lfopen ? "open" : ""}><summary>Filters${nf ? ` <span class="lbadge">${nf}</span>` : ""}</summary><div class="lfp"><div class="dim" style="margin:0 0 6px">Type</div><div class="range">${kinds}</div><div class="dim" style="margin:10px 0 6px">Sort by</div><div class="seg2"><button data-lsort="big" class="${D.lsort !== "az" ? "on" : ""}">Biggest</button><button data-lsort="az" class="${D.lsort === "az" ? "on" : ""}">A to Z</button></div></div></details>
+    <div class="lshow"><span class="dim" style="margin:0">Show as</span><div class="seg2"><button data-lmode="list" class="${mode === "list" ? "on" : ""}">List</button><button data-lmode="groups" class="${mode === "groups" ? "on" : ""}">Groups</button></div></div></div>
+    <div class="card ltbl">${head}${body || '<div class="rw"><div class="hint">No ledger matches.</div></div>'}</div>
+    <div class="dim" style="text-align:center">Showing ${shown.length} of ${f.rows.length} · Total Dr <span class="dr-c">${money(f.dr)}</span> · Total Cr <span class="cr-c">${money(f.cr)}</span></div>
+    <div class="range" style="margin-top:8px;justify-content:center">${f.rows.length > lim ? `<button data-lmore="1">Show ${Math.min(100, f.rows.length - lim)} more</button>` : ""}<button data-csv="ledgers">Download as CSV (${f.rows.length})</button></div>`;
   }
   const LIMS = () => ls.get("adm_climit", {}) || {};
   const SPER = [["fy", "This FY"], ["30", "Last 30 days"], ["month", "This month"], ["all", "All loaded"]];
@@ -1716,8 +1730,10 @@
     if (t.dataset && t.dataset.crange) { D.crange = t.dataset.crange; rerender(); return; }
     if (t.dataset && t.dataset.tsort) { D.tsort = t.dataset.tsort; rerender(); return; }
     if (t.dataset && t.dataset.dtype !== undefined) { D.dtype = t.dataset.dtype; rerender(); return; }
-    if (t.dataset && t.dataset.lkind) { D.lkind = t.dataset.lkind; rerender(); return; }
-    if (t.dataset && t.dataset.lsort) { D.lsort = t.dataset.lsort; rerender(); return; }
+    if (t.dataset && t.dataset.lkind) { D.lkind = t.dataset.lkind; D.lfopen = 1; D.llim = 100; rerender(); return; }
+    if (t.dataset && t.dataset.lsort) { D.lsort = t.dataset.lsort; D.lfopen = 1; rerender(); return; }
+    if (t.dataset && t.dataset.lmode) { D.lmode = t.dataset.lmode; rerender(); return; }
+    if (t.dataset && t.dataset.lmore) { D.llim = (D.llim || 100) + 100; rerender(); return; }
     if (t.dataset && t.dataset.csv) { downloadCsv(t.dataset.csv); return; }
     if (t.dataset && t.dataset.print) { window.print(); return; }
     if (t.dataset && t.dataset.sper) { D.sper = t.dataset.sper; rerender(); return; }
@@ -1728,6 +1744,7 @@
     const row = t.closest("[data-led]");
     if (row && D.view !== "entry") { D.led = row.dataset.led; await showView("ledgers"); window.scrollTo(0, 0); }
   });
+  document.addEventListener("toggle", (e) => { if (e.target.classList && e.target.classList.contains("lflt")) D.lfopen = e.target.open ? 1 : 0; }, true);
   document.addEventListener("input", (e) => { if (e.target.id === "dbq") { D.q = e.target.value; rerender(true); } if (e.target.id === "lq") { D.cq = e.target.value; rerender(true); } if (e.target.id === "tvq") { D.tvq = e.target.value; rerender(true); } if (e.target.id === "sq") { D.sq = e.target.value; rerender(true); } if (e.target.id === "iq") { D.iq = e.target.value; rerender(true); } });
 
   window.__resetData = () => { D.ledgers = null; D.led = ""; };

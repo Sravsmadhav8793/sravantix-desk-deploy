@@ -45,7 +45,7 @@
   }
   function buildLedgers(bal, groups) {
     const chain = groupChain(groups || []);
-    let rows = bal.map((l) => ({ name: l.name, parent: l.parent, prim: (chain(l.parent).filter((n) => n && !/primary/i.test(n)).slice(-1)[0] || ""), opening: l.opening, closing: l.closing, kind: kindOf(chain(l.parent).length ? chain(l.parent) : [l.parent]), nature: natureOf(chain(l.parent).length ? chain(l.parent) : [l.parent]) }));
+    let rows = bal.map((l) => ({ name: l.name, parent: l.parent, prim: (chain(l.parent).filter((n) => n && !/primary/i.test(n)).slice(-1)[0] || ""), opening: l.opening, closing: l.closing, phone: l.phone || "", kind: kindOf(chain(l.parent).length ? chain(l.parent) : [l.parent]), nature: natureOf(chain(l.parent).length ? chain(l.parent) : [l.parent]) }));
     const flip = detectFlip(rows);
     if (flip) rows = rows.map((r) => ({ ...r, opening: -r.opening, closing: -r.closing }));
     return { rows, flipped: flip };
@@ -231,7 +231,7 @@
   function ledgerTabs(rows) { const c = { all: rows.length, debtor: 0, creditor: 0, cash: 0, income: 0, expense: 0, other: 0 }; rows.forEach((r) => { c[KIND_OF_ROW(r)]++; }); return c; }
   function filterLedgers(rows, o) {
     o = o || {}; const q = (o.q || "").toLowerCase().trim();
-    let out = rows.filter((r) => (!o.kind || o.kind === "all" || KIND_OF_ROW(r) === o.kind) && (!q || (r.name + " " + r.parent).toLowerCase().includes(q)));
+    let out = rows.filter((r) => (!o.kind || o.kind === "all" || KIND_OF_ROW(r) === o.kind) && (!q || (r.name + " " + r.parent + " " + (r.phone || "")).toLowerCase().includes(q)));
     out = out.slice().sort(o.sort === "az" ? (a, b) => a.name.localeCompare(b.name) : (a, b) => Math.abs(b.closing) - Math.abs(a.closing));
     const dr = r2(out.reduce((s, r) => s + (r.closing < 0 ? -r.closing : 0), 0)), cr = r2(out.reduce((s, r) => s + (r.closing > 0 ? r.closing : 0), 0));
     return { rows: out, dr, cr };
