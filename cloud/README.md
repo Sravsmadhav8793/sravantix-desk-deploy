@@ -26,7 +26,7 @@ Lets Claude read your books and post entries through this server, from any devic
 
 It is **off** until you set `AD_PUBLIC_URL` (for example `AD_PUBLIC_URL=https://desk.sravantix.com`) and restart the server. HTTPS is required, and `/.well-known/*`, `/oauth/*` and `/mcp` must reach this server.
 
-1. Open `/claude` on your Desk address, signed in as owner. List the companies Claude may post to, one on each line. The list starts empty, so Claude can only read.
+1. Open `/claude` on your Desk address, signed in as owner. Switch on each company Claude may post to. The page lists the companies open in TallyPrime. All start off, so Claude can only read.
 2. In Claude, add a custom connector with the address `https://YOUR-DESK-ADDRESS/mcp`.
 3. Desk opens and asks you to allow it. Only an owner or accountant can. Password, Google and phone-code sign-in all work.
 4. To stop it, press Disconnect on `/claude`. Changing the person's password, locking them or lowering their role also stops it.

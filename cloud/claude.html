@@ -10,7 +10,8 @@
 main{max-width:520px;margin:0 auto;padding:28px 16px}h1{font-size:22px;margin:0 0 6px}h2{font-size:16px;margin:0 0 6px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin:14px 0}.dim{color:var(--dim);font-size:14px}ul{padding-left:20px;margin:8px 0}
 button,a.btn{font:inherit;font-weight:600;padding:11px 18px;border-radius:9px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;text-decoration:none;display:inline-block;margin:4px 6px 4px 0}
-.go{background:var(--go);border-color:var(--go);color:#fff}textarea{width:100%;min-height:84px;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.sw{appearance:none;-webkit-appearance:none;flex:none;width:52px;height:30px;border-radius:15px;background:var(--dim);position:relative;cursor:pointer;margin:0;transition:background .15s}.sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s}.sw:checked{background:var(--go)}.sw:checked::after{left:25px}.sw:disabled{opacity:.5;cursor:default}.sw:focus-visible{outline:3px solid var(--go);outline-offset:2px}label.row{cursor:pointer;min-height:48px}
+.go{background:var(--go);border-color:var(--go);color:#fff}
 code{word-break:break-all}.row{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding:8px 0}#msg{color:var(--bad);min-height:1.5em}
 </style>
 </head>
@@ -26,7 +27,7 @@ code{word-break:break-all}.row{display:flex;justify-content:space-between;align-
 </section>
 <section id="manage" hidden>
 <div class="card"><h2>Address for Claude</h2><code id="url"></code><p class="dim">In Claude, add a custom connector with this address.</p></div>
-<div class="card"><h2>Companies Claude may post to</h2><p class="dim">One name on each line, exactly as in TallyPrime. Leave it empty for reading only.</p><textarea id="list" aria-label="Companies Claude may post to"></textarea><button class="go" id="save">Save</button></div>
+<div class="card"><h2>Companies Claude may post to</h2><p class="dim">Switch on a company to let Claude post entries in it. When it is off, Claude can only read.</p><div id="list"></div><p class="dim" id="note" role="status"></p></div>
 <div class="card"><h2>Connections</h2><div id="conns"></div></div>
 </section>
 </main>
@@ -46,7 +47,8 @@ code{word-break:break-all}.row{display:flex;justify-content:space-between;align-
       let host = ""; try { host = new URL(P.get("redirect_uri")).hostname; } catch {}
       $("title").textContent = "Allow Claude to use Sravantix Desk?"; $("who").textContent = info.user + " (" + info.role + ")"; $("cos").textContent = info.companies.join(", ") || "none yet (reading only)"; $("host").textContent = host || "an unknown address"; $("ask").hidden = false; return;
     }
-    $("url").textContent = info.url; $("list").value = info.companies.join("\n"); $("list").disabled = $("save").hidden = info.role !== "owner";
+    $("url").textContent = info.url; switches(info.companies, info.companies); $("note").textContent = "Reading the companies open in TallyPrime…";
+    api("/api/mcp/open").then((o) => { switches([...new Set([...o.open, ...info.companies])], o.open); $("note").textContent = o.note || (info.role === "owner" ? "To see another company here, open it in TallyPrime and reload this page." : "Only the owner can change these."); }).catch((e) => { $("note").textContent = e.message; });
     const box = $("conns"); box.textContent = info.connections.length ? "" : "Claude is not connected.";
     for (const c of info.connections) {
       const row = document.createElement("div"), t = document.createElement("div"), b = document.createElement("button"); row.className = "row"; t.textContent = c.user + " · connected " + day(c.created) + " · last used " + day(c.used); b.textContent = "Disconnect";
@@ -54,10 +56,18 @@ code{word-break:break-all}.row{display:flex;justify-content:space-between;align-
     }
     $("manage").hidden = false;
   }
+  function switches(names, open) {
+    $("list").textContent = "";
+    for (const n of names) {
+      const row = document.createElement("label"), t = document.createElement("span"), s = document.createElement("input"); row.className = "row"; s.type = "checkbox"; s.className = "sw"; s.setAttribute("role", "switch");
+      t.textContent = n + (open.includes(n) ? "" : " (not open now)"); s.checked = info.companies.includes(n); s.disabled = info.role !== "owner";
+      s.onchange = async () => { const on = s.checked; s.disabled = true; say(""); try { await api("/api/mcp/companies", { name: n, on }); info.companies = on ? [...info.companies, n] : info.companies.filter((x) => x !== n); $("note").textContent = on ? "Claude can now post to " + n + "." : "Claude can no longer post to " + n + "."; } catch (e) { s.checked = !on; $("note").textContent = e.message; } s.disabled = false; };
+      row.append(t, s); $("list").append(row);
+    }
+  }
   $("again").onclick = load;
   $("allow").onclick = async () => { $("allow").disabled = true; try { location.href = (await api("/api/mcp/approve", Object.fromEntries(P))).redirect; } catch (e) { say(e.message); $("allow").disabled = false; } };
   $("deny").onclick = () => { $("ask").hidden = true; say("Cancelled. Nothing was connected. You can close this page."); };
-  $("save").onclick = async () => { try { await api("/api/mcp/companies", { companies: $("list").value.split("\n").map((x) => x.trim()).filter(Boolean) }); await load(); say("Saved."); } catch (e) { say(e.message); } };
   load();
 })();
 </script>

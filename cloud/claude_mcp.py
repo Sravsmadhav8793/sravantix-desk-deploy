@@ -257,6 +257,22 @@ class Mcp:
         self.q("INSERT OR REPLACE INTO settings(k,v) VALUES('mcp_post_companies',?)", (json.dumps(names, ensure_ascii=False),))
         self.audit(me["name"], me["role"], ip, "Claude posting companies set", ", ".join(names) or "none"); return None
 
+    def open_companies(self):
+        """For the switches on /claude: what TallyPrime has open now, or why that cannot be read."""
+        if not self.pc_online(): return {"open": [], "note": "The Tally PC is offline. Turn it on to see its companies."}
+        try: return {"open": self._companies({"end": time.time() + 45}), "note": ""}
+        except ToolError as e: return {"open": [], "note": str(e)}
+    def switch_company(self, me, name, on, ip):
+        """One switch on /claude. Returns None, or a message saying why not."""
+        if me["role"] != "owner": return "Only the owner can change this."
+        if not isinstance(name, str) or not isinstance(on, bool): return "bad request"
+        if on and name not in self.open_companies()["open"]: return "This company is not open in TallyPrime now."   # asked before taking the lock: Tally can be slow
+        with self.lock:
+            now = self.post_companies()
+            if on and name not in now: now.append(name)
+            if not on: now = [n for n in now if n != name]
+            return self.set_companies(me, now, ip)
+
     # ---------- JSON-RPC ----------
     def rpc(self, me, msg, ip):
         """Returns the answer, or None for a notification."""
@@ -502,11 +518,11 @@ def get(h, mcp, path):
         if not mcp.who(h.headers.get("Authorization")): unauthorized(h, mcp)
         else: h._send(405, b"This connector answers POST only.")
         return True
-    if path == "/api/mcp":
+    if path in ("/api/mcp", "/api/mcp/open"):
         me = h.user()
         if not me: h._send(401, b"Please sign in.")
         elif me["role"] not in ("owner", "accountant"): h._send(403, b"Only the owner or an accountant can connect Claude.")
-        else: h._json(mcp.overview(me))
+        else: h._json(mcp.overview(me) if path == "/api/mcp" else mcp.open_companies())
         return True
     return False
 
@@ -546,5 +562,5 @@ def post(h, mcp, path, ip):
         code, j = mcp.approve(me, b); h._json(j) if code == 200 else h._send(code, j.encode())
     elif path == "/api/mcp/revoke": h._json({"ok": True}) if mcp.revoke(me, str(b.get("id", "")), ip) else h._send(404, b"That connection is not there any more.")
     else:
-        why = mcp.set_companies(me, b.get("companies"), ip); h._send(403 if me["role"] != "owner" else 400, why.encode()) if why else h._json({"ok": True})
+        why = mcp.switch_company(me, b.get("name"), b.get("on"), ip); h._send(403 if me["role"] != "owner" else 400, why.encode()) if why else h._json({"ok": True})
     return True
