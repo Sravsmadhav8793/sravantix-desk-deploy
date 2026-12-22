@@ -169,6 +169,10 @@ def forward(method, path, ctype, body, timeout=165):
         r = WAIT[jid]["res"]; return r["status"], r.get("ctype") or "application/octet-stream", base64.b64decode(r.get("body") or "")
     finally: WAIT.pop(jid, None)
 
+# ----- Claude connector (cloud/claude_mcp.py). Off unless AD_PUBLIC_URL is set. -----
+import claude_mcp as _mcp
+MCP = _mcp.Mcp(os.environ.get("AD_PUBLIC_URL"), q, DBL, lambda *a: forward(*a), pc_online, audit)
+
 # ---------- who may do what ----------
 def verdict(role, method, path, body):
     """'ok', 'hold' (needs approval) or a refusal text."""
@@ -296,6 +300,8 @@ class H(http.server.BaseHTTPRequestHandler):
             f, ct = STATIC[path]
             try: return self._send(200, open(os.path.join(ROOT, f), "rb").read(), ct)
             except OSError: return self._send(404, b"missing file")
+        if MCP.on and path in ("/claude", "/oauth/authorize"): return self._send(200, open(os.path.join(HERE, "claude.html"), "rb").read(), "text/html; charset=utf-8")
+        if _mcp.get(self, MCP, path): return
         lib = lib_file(path, ROOT)
         if lib: return self._send(200, open(lib[0], "rb").read(), lib[1], "public, max-age=604800")
         mm = re.fullmatch(r"/s/([A-Za-z0-9_-]{16,48})", path)
@@ -398,6 +404,7 @@ class H(http.server.BaseHTTPRequestHandler):
     # ----- POST -----
     def do_POST(self):
         path = urlparse(self.path).path; ip = self.ip()
+        if _mcp.post(self, MCP, path, ip): return
         if path == "/agent/result" or path.startswith("/agent/result/"):
             if not self.agent_ok(): return self._send(401, b"bad key")
             b = self._body(MAX_UPLOAD * 2); AGENT["seen"] = time.time()
@@ -544,7 +551,7 @@ class H(http.server.BaseHTTPRequestHandler):
             if not hmac.compare_digest(hash_pw(str(b.get("old", "")), r[0]), r[1]): return self._send(403, b"Old password is wrong.")
             pw = str(b.get("new", ""))
             if len(pw) < 10: return self._send(400, b"Password must be at least 10 characters.")
-            s = secrets.token_hex(16); q("UPDATE users SET salt=?,hash=? WHERE id=?", (s, hash_pw(pw, s), me["id"])); audit(me["name"], me["role"], ip, "password changed"); return self._json({"ok": True})
+            s = secrets.token_hex(16); q("UPDATE users SET salt=?,hash=? WHERE id=?", (s, hash_pw(pw, s), me["id"])); MCP.revoke_user(me["id"]); audit(me["name"], me["role"], ip, "password changed"); return self._json({"ok": True})
         if path.startswith("/api/team/"):
             if me["role"] != "owner": return self._send(403, b"Owner only.")
             b = self._jin() or {}
@@ -561,7 +568,7 @@ class H(http.server.BaseHTTPRequestHandler):
                     if "role" in b and b["role"] in ROLES: q("UPDATE users SET role=? WHERE id=?", (b["role"], r[0]))
                     if "active" in b:
                         q("UPDATE users SET active=? WHERE id=?", (1 if b["active"] else 0, r[0]))
-                        if not b["active"]: q("DELETE FROM sessions WHERE uid=?", (r[0],))
+                        if not b["active"]: q("DELETE FROM sessions WHERE uid=?", (r[0],)); MCP.revoke_user(r[0])
                     if "email" in b:
                         em = str(b["email"] or "").strip().lower()
                         if em and not re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,200}\.[^@\s]{2,20}", em): return self._send(400, b"That does not look like an e-mail address.")
@@ -575,7 +582,7 @@ class H(http.server.BaseHTTPRequestHandler):
                             q("UPDATE users SET phone=?,phone_ok=1 WHERE id=?", (pn, r[0]))
                     if b.get("password"):
                         if len(str(b["password"])) < 10: return self._send(400, b"Password must be at least 10 characters.")
-                        s = secrets.token_hex(16); q("UPDATE users SET salt=?,hash=? WHERE id=?", (s, hash_pw(str(b["password"]), s), r[0])); q("DELETE FROM sessions WHERE uid=?", (r[0],))
+                        s = secrets.token_hex(16); q("UPDATE users SET salt=?,hash=? WHERE id=?", (s, hash_pw(str(b["password"]), s), r[0])); q("DELETE FROM sessions WHERE uid=?", (r[0],)); MCP.revoke_user(r[0])
                     audit(me["name"], me["role"], ip, "user changed", r[1])
                 else: return self._send(404, b"not found")
             except (ValueError, sqlite3.IntegrityError) as e: return self._send(400, (str(e) if isinstance(e, ValueError) else "That name is taken.").encode())
