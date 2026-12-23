@@ -79,7 +79,7 @@
     const r = await fetch("/api/ping", { headers: { "X-PIN": S.pin } });
     if (r.ok) boot(); else $("#gateMsg").textContent = r.status === 429 ? "Too many tries. Wait a minute." : "Wrong PIN.";
   };
-  const ROLE_TABS = { viewer: ["entry", "mvch", "ev", "catalog", "collect", "field", "crm", "hr", "lmatch", "guard", "ai", "cap", "einv", "mfg", "dapp", "invest", "integ", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["lmatch", "guard", "ai", "einv", "dapp", "invest", "integ", "dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["invest", "integ", "dev", "team", "connect", "setup"], owner: [] };
+  const ROLE_TABS = { viewer: ["mca", "entry", "mvch", "ev", "catalog", "collect", "field", "crm", "hr", "lmatch", "guard", "ai", "cap", "einv", "mfg", "dapp", "invest", "integ", "bank", "inbox", "todo", "dev", "approvals", "team", "connect", "rules", "setup"], staff: ["mca", "lmatch", "guard", "ai", "einv", "dapp", "invest", "integ", "dev", "approvals", "team", "connect", "rules", "setup"], accountant: ["invest", "integ", "dev", "team", "connect", "setup"], owner: [] };
   function applyRole() { applyRole0(); applyAddons(); }
   function applyRole0() {
     if (!S.cloud) return;
@@ -349,7 +349,7 @@
   const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open("adm", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const idbPut = async (k, v) => { try { const db = await idbOpen(); db.transaction("kv", "readwrite").objectStore("kv").put(v, k); } catch {} };
   const idbGet = async (k) => { try { const db = await idbOpen(); return await new Promise((res) => { const q = db.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch { return null; } };
-  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items", "catalog", "collect", "field", "fin", "lmatch", "guard", "crm", "hr", "ai", "einv", "cap", "integ", "mvch"];
+  const DATA_VIEWS = ["overview", "ledgers", "daybook", "reports", "contractors", "reminders", "checks", "items", "catalog", "collect", "field", "fin", "lmatch", "guard", "crm", "hr", "ai", "einv", "cap", "integ", "mvch", "gst"];
   function refreshLive() { if (DATA_VIEWS.includes(D.view) && D.ledgers && D.view !== "items" && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && D.view !== "overview")) { try { rerender(true); } catch {} } }
   /* Gentle loading: Tally gets one month at a time and a short rest after each slow answer, so a big company is never asked for months of vouchers in one go. */
   const BADK = () => "adm_badweeks:" + S.company;
@@ -1708,6 +1708,7 @@
     if (v === "connect") { try { await loadConnect(); el.innerHTML = vConnect(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "rules" || v === "setup") { if (v === "setup") WZ.init(); el.innerHTML = VIEWS[v](); banner(""); return; }
     if (v === "team") { try { await loadTeam(); el.innerHTML = vTeam(); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
+    if (v === "mca") { await AD.loaders.mca(); el.innerHTML = VIEWS.mca(); banner(""); return; }   // opens without Tally
     if (v === "inbox") { try { PH.msg = ""; await loadInbox(); el.innerHTML = vInbox(); banner(""); wireInbox(); } catch (e) { banner(e.message, "bad"); } return; }
     if (v === "activity" || v === "todo") { try { if (v === "todo") await loadTodos(); else await refreshQueue(); el.innerHTML = VIEWS[v](); banner(""); } catch (e) { banner(e.message, "bad"); } return; }
     try { await loadData(false, true); if (v === "items" || v === "catalog") await loadStock();
@@ -1954,22 +1955,105 @@
       <label class="btn" style="display:inline-block;cursor:pointer">Add ${KN} JSON<input type="file" id="gstFile" data-gk="${kind}" accept=".json,application/json" multiple hidden></label>
       ${GS.rows.length ? ` <button class="btn" data-gstclear="${kind}">Clear</button>` : ""}<div class="hint ${/^Could not/.test(GS.msg) ? "dr-c" : ""}" style="margin-top:8px">${h(GS.msg)}</div>${GS.names.length ? `<div class="dim">Loaded: ${GS.names.map(h).join(", ")}</div>` : ""}</div>`;
     if (!GS.rows.length) return `<h3>${KN} match</h3>${up}`;
-    const G = window.Gst, res = G.reconcile(GS.rows, D.vouchers || []), sm = G.summary(GS.rows, res); GS.res = res;
+    const G = window.Gst, res = G.reconcile(GS.rows, D.vouchers || [], { ledgers: g2Leds() }), sm = G.summary(GS.rows, res); GS.res = res;
     const pr = GS.meta && GS.meta.periods ? GS.meta.periods.map(mmYYYY).join(", ") : "";
     const line = (r, extra) => ({ l: r.name || r.gstin, s: `${r.kind === "Credit note" ? "Credit note" : "Invoice"} ${r.no} · ${r.date ? r.date.split("-").reverse().join("-") : ""}${extra ? " · " + extra : ""}`, r: (r.value < 0 ? "-" : "") + money(r.value) });
     const sec = (t, n, body, note) => `<h3>${h(t)} (${n})</h3>${note ? `<div class="dim" style="margin:-4px 0 6px">${note}</div>` : ""}<div class="card">${n ? body : '<div class="rw"><div class="ok-c">None</div></div>'}</div>`;
     const bkLine = (b, extra) => ({ l: b.party || "(no party)", s: `${b.kind} ${b.no} · ${b.date.split("-").reverse().join("-")}${extra ? " · " + extra : ""}`, r: (b.value < 0 ? "-" : "") + money(b.value) });
-    const only = res.only2b.map((r, i) => { const x = line(r, (r.itc ? "ITC " : "ITC not allowed ") + money(r.igst + r.cgst + r.sgst)); return `<div class="rw"><div>${h(x.l)}<div class="dim">${h(x.s)}</div></div><div class="r">${h(x.r)}<br>${r.kind === "Invoice" ? `<button class="btn" data-gstenter="${i}" data-gk="${kind}">Enter in Tally</button>` : ""}</div></div>`; }).join("");
+    const only = g2List(res.only2b, kind);
     return `<h3>${KN} match${pr ? " · " + h(pr) : ""}</h3>${up}
       <div class="kpis"><div class="kpi"><small>In ${Kn}</small><div class="big-n">${sm.docs}</div></div><div class="kpi"><small>Matched</small><div class="big-n ok-c">${sm.matched}</div></div><div class="kpi"><small>Needs a look</small><div class="big-n ${sm.differs + sm.only2b + sm.onlyBooks ? "dr-c" : "ok-c"}">${sm.differs + sm.probable + sm.only2b + sm.onlyBooks}</div></div></div>
       <div class="dim">ITC shown in ${Kn} for these files: ${money(sm.itcTotal)}${sm.only2b ? ` · of which on invoices not in your books: ${money(sm.itcOnlyIn2b)}` : ""}</div>
       ${sec("Amount differs", res.differs.length, rowsHtml(res.differs.map((m) => Object.assign(line(m.gst, "books " + money(m.book.value)), { r: "diff " + (m.diff < 0 ? "-" : "") + money(m.diff) }))), "Same invoice number, different total. Check which side is right.")}
       ${sec("Probably the same invoice", res.probable.length, rowsHtml(res.probable.map((m) => line(m.gst, "books no. " + m.book.no + " (" + (m.book.party || "") + ")"))), "Amount, date and name agree but the invoice number is written differently. Confirm before relying on it.")}
-      ${sec("In ${Kn}, not in your books", res.only2b.length, only, "Supplier reported it and it is not booked. Use Enter in Tally to start a purchase entry.")}
-      ${sec("In your books, not in ${Kn}", res.onlyBooks.length, rowsHtml(res.onlyBooks.map((b) => bkLine(b))), "Purchases dated in the same month that this ${Kn} file does not show. The supplier may not have filed yet, may be unregistered, or may have used another invoice number.")}
+      ${sec(`In ${Kn}, not in your books`, res.only2b.length, only, "Your suppliers reported these and Desk did not find them in Tally. Check each one, then send the ticked ones together.")}
+      ${sec(`In your books, not in ${Kn}`, res.onlyBooks.length, rowsHtml(res.onlyBooks.map((b) => bkLine(b))), `Purchases dated in the same month that this ${Kn} file does not show. The supplier may not have filed yet, may be unregistered, or may have used another invoice number.`)}
       <details class="card"><summary>Matched (${res.matched.length})</summary>${rowsHtml(res.matched.map((m) => line(m.gst)))}</details>
-      <div class="dim">Matching uses invoice number, amount, date and supplier name. It points at entries to review and does not change Tally or file anything.</div>`;
+      <div class="dim">Matching uses invoice number, amount, date and supplier name. Nothing goes to Tally until you press Send, and nothing is filed.</div>`;
   }
+  /* ---------- book the missing GSTR-2B / 2A bills together ---------- */
+  const G2 = { co: "", ed: {}, msg: "", bad: false, busy: false, max: 50 };
+  const g2Sup = () => { const p = (S.prof && S.prof.suppliers) || {}; return p[S.company] || {}; };
+  const g2Leds = () => Object.fromEntries(Object.entries(g2Sup()).map(([g, x]) => [g, x.ledger]));
+  const g2SentKey = () => "adm_g2sent:" + S.company;
+  function g2Sent() {   // sent in the last day and not refused by Tally: never offered again while it is on its way
+    const m = ls.get(g2SentKey(), {}) || {}, now = Date.now(), out = new Set();
+    Object.keys(m).forEach((r) => { if (now - m[r] < 864e5) out.add(r); });
+    const last = {}; (Q.list || []).forEach((q) => { const x = q.meta || {}; if (x.ref && (!x.company || x.company === S.company) && !last[x.ref]) last[x.ref] = q.status; });
+    Object.keys(last).forEach((r) => { if (last[r] === "failed" || last[r] === "cancelled") out.delete(r); else out.add(r); });
+    return out;
+  }
+  function g2Plan(r, vouchers) {
+    const G = window.Gst, k = imsKey(r), e = G2.ed[k] || {}, names = S.ledgers.map((l) => l.name), p = G.pickSupplier(r, g2Sup(), names);
+    const o = { ledger: e.ledger !== undefined ? e.ledger : p.ledger, how: e.ledger !== undefined ? "typed" : p.how, purchaseLedger: e.pl !== undefined ? e.pl : p.purchaseLedger || "", tdsRate: e.tds !== undefined ? parseFloat(e.tds) || 0 : p.tdsRate || 0, tdsLedger: S.prof.tdsLedger || S.cfg.tdsLedger };
+    const x = G.planBill(r, Object.assign({}, o, { cfg: S.cfg, names: S.set, vouchers: vouchers || D.vouchers || [], fy: D.fy, today: today(), sent: g2Sent() }));
+    return Object.assign(x, o, { r, k, on: x.state === "blocked" ? false : e.on !== undefined ? e.on : x.state === "ready" });
+  }
+  function g2List(rows, kind) {
+    if (G2.co !== S.company) { G2.co = S.company; G2.ed = {}; G2.msg = ""; }
+    const part = D.partial || D.offline || D.failedMonths || (D.skipped || []).length;   // some months of Tally are not read yet, so a booked bill can look missing
+    const can = !part && (!S.cloud || ["owner", "accountant", "staff"].includes(S.role)), ps = rows.map((r) => g2Plan(r)), sel = ps.filter((p) => p.on);
+    const TAG = { ready: ["Ready", "in"], check: ["Check", "maybe"], blocked: ["Not ready", "new"] };
+    const row = (p, i) => { const r = p.r, [t, c] = TAG[p.state], tax = r.igst ? `IGST ${money(r.igst)}` : `CGST ${money(r.cgst)} + SGST ${money(r.sgst)}`;
+      return `<div class="brk"><div class="top"><div>${p.state === "blocked" ? "" : `<input type="checkbox" data-g2on="${h(p.k)}" ${p.on ? "checked" : ""} aria-label="Send bill ${h(r.no)}" style="margin-right:8px">`}<span class="badge ${c}">${t}</span> <small>${r.kind === "Credit note" ? "Credit note" : "Invoice"} ${h(r.no)} · ${h(r.date ? r.date.split("-").reverse().join("-") : "")}</small><div class="nm">${h(r.name || r.gstin)}</div><small>Taxable ${money(r.taxable)} · ${tax}</small>${p.notes.length ? `<div class="hint">${h(p.notes.join(". "))}.</div>` : ""}</div><div class="r"><b>${r.value < 0 ? "-" : ""}${money(r.value)}</b></div></div>
+        ${r.kind === "Invoice" ? `<label style="margin:6px 0 0">Supplier ledger<input list="g2leds" data-g2led="${h(p.k)}" value="${h(p.ledger)}" placeholder="Choose from Tally"></label>
+        <div class="row2"><label style="margin:6px 0 0">Purchase ledger<input list="g2leds" data-g2pl="${h(p.k)}" value="${h(p.purchaseLedger)}" placeholder="${h(window.Entries.isIntra(r.gstin, S.cfg.stateCode) ? S.cfg.localLedger : S.cfg.interLedger)}"></label><label style="margin:6px 0 0">TDS %<input data-g2tds="${h(p.k)}" inputmode="decimal" value="${p.tdsRate || ""}" placeholder="0"></label></div>
+        ${p.voucher ? `<details><summary class="hint">See the entry</summary>${p.voucher.lines.map((l) => `<div class="ln"><span class="${l.drCr}">${l.drCr === "dr" ? "Dr" : "Cr"} ${h(l.ledger)}</span><b>${inr(l.amount)}</b></div>`).join("")}</details>` : ""}
+        <button class="btn" data-gstenter="${i}" data-gk="${kind}" style="min-height:34px;padding:4px 10px;margin-top:6px">Enter by hand</button>` : ""}</div>`; };
+    return `<datalist id="g2leds">${S.ledgers.map((l) => `<option value="${h(l.name)}">`).join("")}</datalist>${part && rows.length ? `<div class="warn">${D.partial ? "Still reading your Tally books, so some of these may already be booked. Sending opens when it is finished." : "Your Tally books could not be read completely, so some of these may already be booked. Sending is off. Press Refresh when Tally is free."}</div>` : ""}${G2.msg ? `<div class="warn ${G2.bad ? "bad" : ""}">${h(G2.msg)}</div>` : ""}
+      ${ps.map(row).join("")}
+      ${can && ps.some((p) => p.state !== "blocked") ? `<label class="chk"><input type="checkbox" id="g2dry" ${S.dry ? "checked" : ""}> Dry run (nothing is sent)</label><div class="stickybar"><button class="btn primary big" data-g2send="${kind}" style="margin:0" ${sel.length && !G2.busy ? "" : "disabled"}>${G2.busy ? "Checking Tally…" : `${S.dry ? "Dry run " : "Send "}${sel.length} bill${sel.length === 1 ? "" : "s"}${S.dry ? "" : " to Tally"} · ${money(sel.reduce((a, p) => a + window.Gst.billTotal(p.r), 0))}`}</button></div>` : ""}`;
+  }
+  async function g2Send(kind) {
+    if (G2.busy) return; useGS(kind);
+    const say = (m, bad) => { G2.msg = m; G2.bad = !!bad; }, pick = (vs) => (GS.res ? GS.res.only2b : []).map((r) => g2Plan(r, vs)).filter((p) => p.on);
+    let sel = pick(); if (!sel.length) return;
+    if (sel.length > G2.max) { say(`Send up to ${G2.max} bills at a time. Untick ${sel.length - G2.max}.`, true); return rerender(); }
+    G2.busy = true; say(""); rerender();
+    try {
+      if (!S.dry) {   // Tally is read again now: the bill may have been entered on the PC since this screen loaded
+        await refreshQueue(); await loadData(true);
+        if (D.offline || D.failedMonths || D.stopped || (D.skipped || []).length) throw new Error("Tally could not be read completely, so Desk cannot be sure these bills are not already booked. Nothing was sent. Try again when Tally is free.");
+        const ds = sel.map((p) => p.r.date).sort(), months = [...new Set(sel.map((p) => p.r.date.slice(0, 7)))].sort(), fresh = [];
+        for (const m of monthChunks(ds[0].slice(0, 7) + "-01", today())) if (months.includes(m.from.slice(0, 7))) fresh.push(...C.parseVouchers(await api(C.vouchersReq(S.company, m.from, m.to), 100000)));
+        const all = (D.vouchers || []).filter((v) => !months.includes(v.date.slice(0, 7))).concat(fresh.filter((v) => months.includes(v.date.slice(0, 7))));
+        const was = new Set(sel.map((p) => p.k)), left = new Set(window.Gst.reconcile(GS.rows, all, { ledgers: g2Leds() }).only2b.map(imsKey));
+        const now = sel.map((p) => g2Plan(p.r, all)), lost = now.filter((p) => !left.has(p.k) || !p.on || !was.has(p.k) || (p.state !== "ready" && !sel.find((x) => x.k === p.k && x.notes.join() === p.notes.join())));
+        if (lost.length) { lost.forEach((p) => { G2.ed[p.k] = Object.assign({}, G2.ed[p.k], { on: false }); }); throw new Error(`${lost.length} bill${lost.length === 1 ? "" : "s"} changed after reading Tally again (${lost.slice(0, 3).map((p) => p.r.no).join(", ")}) and ${lost.length === 1 ? "was" : "were"} unticked. Nothing was sent. Check and send again.`); }
+        sel = now;
+      }
+      const refs = sel.map((p) => p.voucher.reference.toLowerCase()), twice = refs.find((x, i) => refs.indexOf(x) !== i);
+      if (twice) throw new Error(`Two ticked bills have the same reference (${twice}). Untick one. Nothing was sent.`);
+      const sum = money(sel.reduce((a, p) => a + p.voucher.total, 0));
+      if (!confirm(`${S.dry ? "DRY RUN. " : ""}Send ${sel.length} purchase bill${sel.length === 1 ? "" : "s"}, total ${sum}, to ${S.company}?`)) { G2.busy = false; return rerender(); }
+      let n = 0, hold = false; const sent = ls.get(g2SentKey(), {}) || {};
+      try {
+        for (const p of sel) {
+          const v = p.voucher, meta = { type: v.type, date: v.date, amount: v.total, party: p.ledger, ref: v.reference, company: S.company };
+          if (S.dry) S.log.unshift(Object.assign({ t: new Date().toISOString(), status: "dry" }, meta));
+          else { const q = await apiJ("/api/queue", { meta, xml: C.voucherXml(v, S.company) }); if (q && q.pending) hold = true; sent[v.reference] = Date.now(); ls.set(g2SentKey(), sent); }
+          n++;
+        }
+      } catch (e) { throw new Error(`${n} of ${sel.length} bills were sent, then it stopped: ${e.message} Check Activity before sending the rest.`); }
+      finally { S.log = S.log.slice(0, 60); ls.set("adm_log", S.log); }
+      if (!S.dry && (!S.cloud || ["owner", "accountant"].includes(S.role))) {   // next month the same GSTIN picks the same ledgers
+        const all = Object.assign({}, S.prof.suppliers), mine = Object.assign({}, all[S.company]);
+        sel.forEach((p) => { mine[p.r.gstin] = { ledger: p.ledger, purchaseLedger: p.purchaseLedger, tdsRate: p.tdsRate }; }); all[S.company] = mine; S.prof.suppliers = all; try { await saveProf(); } catch {}
+      }
+      say(S.dry ? `Dry run: ${n} bills are correct and balanced. Nothing was sent. Untick Dry run to send.` : hold ? `${n} bills sent for approval.` : `${n} bills sent. They show as matched here once Tally has them. Activity shows each one.`);
+    } catch (e) { say(e.message, true); }
+    G2.busy = false; refreshQueue(); rerender();
+  }
+  document.addEventListener("change", (e) => {
+    const d = e.target.dataset || {}, set = (k, o) => { G2.ed[k] = Object.assign({}, G2.ed[k], o); G2.msg = ""; rerender(true); };
+    if (d.g2on !== undefined) set(d.g2on, { on: e.target.checked });
+    else if (d.g2led !== undefined) set(d.g2led, { ledger: e.target.value.trim(), on: undefined });
+    else if (d.g2pl !== undefined) set(d.g2pl, { pl: e.target.value.trim(), on: undefined });
+    else if (d.g2tds !== undefined) set(d.g2tds, { tds: e.target.value });
+    else if (e.target.id === "g2dry") { S.dry = e.target.checked; ls.set("adm_dry", S.dry); rerender(); }
+  });
+  document.addEventListener("click", (e) => { const b = e.target.closest("[data-g2send]"); if (b) g2Send(b.dataset.g2send); });
+
   async function gstAddFiles(files) {
     const G = window.Gst, add = [], names = [], periods = new Set(GS.meta && GS.meta.periods || []); let bad = "";
     for (const f of files) {
@@ -2069,7 +2153,7 @@
   function sIms() {
     const G = window.Gst, rows = GM["2B"].rows;
     if (!rows.length) return `<h3>IMS: decide on each supplier invoice</h3><div class="card"><div class="rw"><div class="hint">Add your GSTR-2B file in the GSTR-2B section first. This list is built from it.</div></div></div>`;
-    const res = G.reconcile(rows, D.vouchers || []), st = new Map();
+    const res = G.reconcile(rows, D.vouchers || [], { ledgers: g2Leds() }), st = new Map();
     res.matched.forEach((m) => st.set(m.gst, "Matched")); res.differs.forEach((m) => st.set(m.gst, "Amount differs")); res.probable.forEach((m) => st.set(m.gst, "Probably same")); res.only2b.forEach((r) => st.set(r, "Not in books"));
     const sug = (s) => (s === "Matched" ? "accept" : "pending"), dec = (r) => GX.ims[imsKey(r)] || "";
     const cnt = { accept: 0, reject: 0, pending: 0, none: 0 }; rows.forEach((r) => { const d = dec(r); if (d) cnt[d]++; else cnt.none++; });
@@ -2125,7 +2209,7 @@
     const t = e.target.closest("[data-gsec],[data-ims],[data-imsall],[data-gcsv],[data-nadd],[data-ndel],[data-bgrun]"); if (!t) return; const d = t.dataset; gxLoad();
     if (d.gsec) { GX.sec = d.gsec; GX.nmsg = ""; rerender(); }
     else if (d.ims) { const k = d.ims, cur = GX.ims[k]; if (cur === d.act) delete GX.ims[k]; else GX.ims[k] = d.act; gxSave(); rerender(true); }
-    else if (d.imsall) { const G = window.Gst, res = G.reconcile(GM["2B"].rows, D.vouchers || []); res.matched.forEach((m) => { GX.ims[imsKey(m.gst)] = "accept"; }); gxSave(); rerender(); }
+    else if (d.imsall) { const G = window.Gst, res = G.reconcile(GM["2B"].rows, D.vouchers || [], { ledgers: g2Leds() }); res.matched.forEach((m) => { GX.ims[imsKey(m.gst)] = "accept"; }); gxSave(); rerender(); }
     else if (d.gcsv) { const [name, text] = gcsvData(d.gcsv), a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + text], { type: "text/csv;charset=utf-8" })); a.download = name + "-" + today() + ".csv"; document.body.appendChild(a); a.click(); a.remove(); }
     else if (d.nadd) { const f = GX.nf; if (!f.form && !f.ref) { GX.nmsg = "Enter the form or the notice number."; rerender(); return; } if (f.due && f.recd && f.due < f.recd) { GX.nmsg = "The reply date is before the date received."; rerender(); return; }
       GX.notices.push({ id: String(Date.now()), form: (f.form || "").trim(), ref: (f.ref || "").trim(), recd: f.recd || today(), due: f.due || "", amount: parseFloat(f.amount) || 0, note: (f.note || "").trim(), status: "Open" }); GX.nf = {}; GX.nmsg = "Notice added."; gxSave(); rerender(); }
@@ -2301,10 +2385,10 @@
 
 /* ---- Overview quick-launch hub (built from the visible navigation, so it follows roles and add-ons) ---- */
 (() => {
-  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", catalog: "Money", collect: "Money", field: "Money", fin: "Insights", lmatch: "Money", guard: "Insights", crm: "Money", hr: "Money", ai: "Insights", cap: "Money", mvch: "Money", einv: "Money", mfg: "Money", ev: "Money", dapp: "Money", invest: "Insights", integ: "Setup", gst: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
+  const CAT = { entry: "Money", payrun: "Money", bank: "Money", daybook: "Money", ledgers: "Money", contractors: "Money", reminders: "Money", reports: "Insights", overview: "Insights", checks: "Insights", items: "Insights", catalog: "Money", collect: "Money", field: "Money", fin: "Insights", lmatch: "Money", guard: "Insights", crm: "Money", hr: "Money", ai: "Insights", cap: "Money", mvch: "Money", einv: "Money", mfg: "Money", ev: "Money", dapp: "Money", invest: "Insights", integ: "Setup", gst: "Insights", mca: "Insights", activity: "Insights", inbox: "Setup", rules: "Setup", setup: "Setup", approvals: "Setup", connect: "Setup", team: "Setup", dev: "Setup", todo: "Setup" };
   const TONE = { Money: "t1", Insights: "t2", Setup: "t3" };
   const SV = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-  const FB = { dev: SV('<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>'), todo: SV('<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'), rules: SV('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'), setup: SV('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3h0a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5h0a1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8v0a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>') };
+  const FB = { mca: SV('<path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01"/>'), dev: SV('<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/>'), todo: SV('<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'), rules: SV('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'), setup: SV('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3h0a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5h0a1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8v0a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>') };
   const addIcons = () => document.querySelectorAll("#tabs button[data-v]").forEach((b) => { if (!b.querySelector("svg") && FB[b.dataset.v]) { b.insertAdjacentHTML("afterbegin", FB[b.dataset.v]); } });
   addIcons(); new MutationObserver(addIcons).observe(document.getElementById("tabs"), { childList: true });
   let cat = "All", q = "";

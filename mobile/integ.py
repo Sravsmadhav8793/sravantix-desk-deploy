@@ -5,7 +5,7 @@ Nothing here posts to Tally. The only Tally call is one read of one ledger's clo
 import base64, json, os, re, threading, time, urllib.error, urllib.parse, urllib.request
 
 RANK = {"viewer": 0, "staff": 1, "accountant": 2, "owner": 3}
-STORES = {"mfg": 1, "ev": 1, "gstn": 2, "invest": 3, "zs": 2}      # store name -> lowest role rank that may read or write it
+STORES = {"mfg": 1, "ev": 1, "gstn": 2, "invest": 3, "zs": 2, "mca": 2}      # store name -> lowest role rank that may read or write it
 STORE_MAX = 350_000
 CALL_DAILY, CALL_GAP = 30, 12 * 3600
 KEYS = {"ai": ("provider", "model", "base", "key"), "call": ("sid", "token", "from", "lang"), "company": ("name",)}

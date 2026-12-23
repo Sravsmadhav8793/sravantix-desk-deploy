@@ -378,7 +378,7 @@
 
   const companiesReq = () => collectionReq("ADCompanies", "Company", ["Name", "GUID"], null);
   const ledgersReq = (company) => collectionReq("ADLedgers", "Ledger", ["Name", "Parent"], company);
-  const balancesReq = (company) => collectionReq("ADLedgerBal", "Ledger", ["Name", "Parent", "OpeningBalance", "ClosingBalance", "LedgerMobile", "LedgerPhone"], company);
+  const balancesReq = (company, from, to) => collectionReq("ADLedgerBal", "Ledger", ["Name", "Parent", "OpeningBalance", "ClosingBalance", "LedgerMobile", "LedgerPhone"], company, from, to);
   const stockReq = (company) => collectionReq("ADStock", "StockItem", ["Name", "Parent", "BaseUnits", "ClosingBalance", "ClosingValue"], company);
   const groupsReq = (company) => collectionReq("ADGroups", "Group", ["Name", "Parent"], company);
   const vouchersReq = (company, from, to) =>

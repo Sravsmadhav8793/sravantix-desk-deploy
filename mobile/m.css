@@ -635,3 +635,5 @@ table.gt.reg td.ok{background:rgba(34,197,94,.22)}table.gt.reg td.bad{background
   .lth .lgp,.lth .lph{color:var(--mute);font-size:11px}
 }
 .ltitle{text-transform:none;letter-spacing:-.3px}.lnm b{font-size:15px}
+
+#mcRes *{animation:none!important}

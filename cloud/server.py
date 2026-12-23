@@ -148,6 +148,7 @@ def agent_key():
         k = secrets.token_urlsafe(32); open(AGENT_KEY_FILE, "w").write(k); return k
 AGENT_KEY = agent_key()
 
+MCALOCK = threading.Lock()
 JOBS = queue.Queue(); WAIT = {}; AGENT = {"seen": 0.0}
 def pc_online(): return time.time() - AGENT["seen"] < 45
 
@@ -242,6 +243,7 @@ STATIC = {
     "/ask.js": ("mobile/ask.js", "application/javascript; charset=utf-8"),
     "/gst.js": ("mobile/gst.js", "application/javascript; charset=utf-8"),
     "/gstbooks.js": ("mobile/gstbooks.js", "application/javascript; charset=utf-8"),
+    "/mca.js": ("mobile/mca.js", "application/javascript; charset=utf-8"), "/ext7.js": ("mobile/ext7.js", "application/javascript; charset=utf-8"),
     "/calendar.js": ("mobile/calendar.js", "application/javascript; charset=utf-8"),
     "/learn.js": ("mobile/learn.js", "application/javascript; charset=utf-8"),
     "/payrun.js": ("mobile/payrun.js", "application/javascript; charset=utf-8"),
@@ -344,6 +346,9 @@ class H(http.server.BaseHTTPRequestHandler):
             r = q("SELECT v FROM settings WHERE k='profile'", one=True)
             try: return self._json(json.loads(r[0]) if r else {})
             except Exception: return self._json({})
+        if path == "/api/store/mca":   # company return data lives on this server, so it opens when the PC is off
+            if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only the owner or an accountant can see company returns.")
+            r = q("SELECT v FROM settings WHERE k='store_mca'", one=True); return self._json(json.loads(r[0]) if r else {"rev": 0, "doc": {}})
         if path == "/api/approvals":
             if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only an accountant can see approvals.")
             rows = q("SELECT id,ts,by,meta,status,decided_by,decided_at,note FROM approvals ORDER BY ts DESC LIMIT 80")
@@ -521,9 +526,20 @@ class H(http.server.BaseHTTPRequestHandler):
             if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only the owner or an accountant can change company setup.")
             b = self._jin()
             if not isinstance(b, dict): return self._send(400, b"Bad profile.")
-            out = {k: b[k] for k in ("v", "setup", "type", "gstin", "addons", "tdsRate", "tdsLedger", "cfg", "rules", "gstFreq", "biz") if k in b}
+            out = {k: b[k] for k in ("v", "setup", "type", "gstin", "addons", "tdsRate", "tdsLedger", "cfg", "rules", "gstFreq", "biz", "suppliers") if k in b}
             if len(json.dumps(out)) > 200000: return self._send(400, b"Profile is too large.")
             q("INSERT OR REPLACE INTO settings(k,v) VALUES('profile',?)", (json.dumps(out),)); audit(me["name"], me["role"], ip, "company setup saved"); return self._json({"ok": True})
+        if path == "/api/store/mca/save":
+            if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only the owner or an accountant can change company returns.")
+            try: b = json.loads((self._body(3_200_000) or b"").decode("utf-8"))   # many shareholders: more room than the usual limit
+            except Exception: b = None
+            if not isinstance(b, dict) or not isinstance(b.get("doc"), dict) or not isinstance(b["doc"].get("list"), list): return self._send(400, b"Bad data.")
+            if len(json.dumps(b["doc"])) > 3000000: return self._send(400, b"Too much data. Delete old returns first.")
+            with MCALOCK:   # the revision is read and written together, so two people cannot overwrite each other
+                r = q("SELECT v FROM settings WHERE k='store_mca'", one=True); rev = json.loads(r[0])["rev"] if r else 0
+                if b.get("rev") != rev: return self._send(409, b"Someone else saved this a moment ago. Reload and try again.")
+                q("INSERT OR REPLACE INTO settings(k,v) VALUES('store_mca',?)", (json.dumps({"rev": rev + 1, "doc": b["doc"]}),))
+            audit(me["name"], me["role"], ip, "company returns saved", "%d records" % len(b["doc"]["list"])); return self._json({"ok": True, "rev": rev + 1})
         if path == "/api/wa/send":
             if me["role"] not in ("owner", "accountant"): return self._send(403, b"Only the owner or an accountant can send WhatsApp messages.")
             b = self._jin()
